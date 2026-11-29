@@ -583,7 +583,7 @@ const ICON_BACK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7
 function searchBox(term) {
   // Results page (eBay-style): ‹ in front of the bar goes back to the empty Search page.
   return `<form id="sf" class="searchbox" role="search" autocomplete="off">
-    ${term ? `<button type="button" class="sb-back" id="sb-back" aria-label="Back to Search">${ICON_BACK}</button>` : ''}
+    ${term ? `<button type="button" class="sb-tool sb-back" id="sb-back" aria-label="Back to Search">${ICON_BACK}</button>` : ''}
     <div class="sb-field"><input type="search" name="q" value="${esc(term)}" placeholder="Search products or brands" enterkeyhint="search" aria-label="Search products or brands" aria-haspopup="dialog" readonly></div>
     <button type="button" class="sb-tool" id="sb-photo" aria-label="Search with a photo">${ICON_CAM}</button>
     <button type="button" class="sb-tool" id="sb-scan" aria-label="Scan a barcode">${ICON_BAR}</button></form>`;

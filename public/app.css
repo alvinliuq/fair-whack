@@ -357,10 +357,8 @@ h1 { letter-spacing: -.025em; }
 .sb-tool { flex: none; width: 48px; border: 1.5px solid var(--line); background: #fff; border-radius: 12px; display: grid; place-items: center; cursor: pointer; color: var(--grape); padding: 0; -webkit-tap-highlight-color: transparent; }
 .sb-tool svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .sb-tool:active { background: var(--lilac-soft); }
-/* Results page: ‹ in front of the search bar (back to the empty Search page) */
-.sb-back { flex: none; width: 40px; margin-right: -2px; border: 0; background: none; padding: 0; display: grid; place-items: center; color: var(--ink); cursor: pointer; border-radius: 50%; -webkit-tap-highlight-color: transparent; }
-.sb-back svg { width: 26px; height: 26px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
-.sb-back:active { background: var(--lilac-soft); }
+/* Results page: ‹ in front of the search bar (back to the empty Search page), same framed button as photo/barcode */
+.sb-back svg { stroke-width: 2.4; }
 .searchbox .suggest { top: calc(100% + 4px); }
 .via { display: flex; align-items: center; gap: 10px; background: var(--lilac-soft); border-radius: 12px; padding: 9px 12px; font-size: 13.5px; margin: 4px 0 10px; }
 .via img { width: 40px; height: 40px; object-fit: cover; border-radius: 8px; flex: none; }
