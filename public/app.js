@@ -11,6 +11,17 @@ function applyStores(meta) {
   STORES.splice(0, STORES.length, ...meta.stores.map((s) => s.id));
 }
 // Store logos (shown at 88×88; files are 264×264 for 3x screens, supplied by Alvin 26 Nov): public/icons/stores/<id>.png. A store without one shows a coloured badge.
+// Each store's own website (store page: framed globe button next to the search box).
+const STORE_SITES = {
+  woolworths: 'https://www.woolworths.com.au', coles: 'https://www.coles.com.au', aldi: 'https://www.aldi.com.au',
+  jbhifi: 'https://www.jbhifi.com.au', costco: 'https://www.costco.com.au', kmart: 'https://www.kmart.com.au',
+  bunnings: 'https://www.bunnings.com.au', petbarn: 'https://www.petbarn.com.au', bigw: 'https://www.bigw.com.au',
+  chemistwarehouse: 'https://www.chemistwarehouse.com.au', thegoodguys: 'https://www.thegoodguys.com.au',
+  target: 'https://www.target.com.au', officeworks: 'https://www.officeworks.com.au', ebgames: 'https://www.ebgames.com.au',
+  peto: 'https://www.peto.com.au', decathlon: 'https://www.decathlon.com.au', harveynorman: 'https://www.harveynorman.com.au',
+  petstock: 'https://www.petstock.com.au', petcircle: 'https://www.petcircle.com.au',
+};
+const ICON_GLOBE = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9S9.5 5.7 12 3z"/></svg>';
 const STORE_LOGOS = Object.fromEntries(['woolworths', 'coles', 'aldi', 'jbhifi', 'costco', 'kmart', 'bunnings', 'petbarn', 'bigw', 'chemistwarehouse',
   'thegoodguys', 'target', 'officeworks', 'ebgames', 'peto', 'decathlon', 'harveynorman', 'petstock', 'petcircle'].map((r) => [r, `/icons/stores/${r}.png?v=2`]));
 const storeLogo = (r, cls = '') => `<span class="slogo ${r} ${cls} ${STORE_LOGOS[r] ? 'has-img' : ''}" aria-hidden="true">${STORE_LOGOS[r] ? `<img src="${STORE_LOGOS[r]}" alt="" width="88" height="88" decoding="async">` : `<b>${(RET[r] || '?')[0]}</b>`}</span>`;
@@ -481,12 +492,15 @@ views.browse = async (q, store, via = 'browse') => {
   const back = fromHome ? '<a class="back" href="#/">‹ Home</a>'
     : `<a class="back" href="#/browse${gi >= 0 ? `?g=${gi}` : ''}">‹ ${gi >= 0 ? esc(browseGroups()[gi][0]) : 'Browse'}</a>`;
   app.innerHTML = `${back}
-    <div class="store-head with-search">${storeLogo(store, 'big')}<div class="sh-t"><h1>${esc(RET[store])}</h1>
-      <p class="small muted sh-count" id="shcount">${total.toLocaleString('en-AU')} products</p>
-      <form class="store-search" id="ssf" role="search" autocomplete="off"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>
+    <div class="store-head">${storeLogo(store, 'big')}<div class="sh-t"><h1>${esc(RET[store])}</h1>
+      <p class="small muted sh-count" id="shcount">${total.toLocaleString('en-AU')} products</p></div></div>
+    <div class="store-bar">
+      <form class="store-search" id="ssf" role="search" autocomplete="off"><svg class="ss-mag" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>
         <input type="search" name="q" value="${esc(q.get('q') || '')}" placeholder="Search ${esc(RET[store])}" enterkeyhint="search" aria-label="Search ${esc(RET[store])}" aria-autocomplete="list" aria-controls="ssugg">
         <button type="button" class="ss-clear" aria-label="Clear search"${q.get('q') ? '' : ' hidden'}>${ICON_X}</button>
-        <div class="ss-list" id="ssugg" role="listbox" hidden></div></form></div></div>
+        <div class="ss-list" id="ssugg" role="listbox" hidden></div></form>
+      ${STORE_SITES[store] ? `<a class="sb-tool store-site" href="${STORE_SITES[store]}" target="_blank" rel="noopener noreferrer" aria-label="Open the ${esc(RET[store])} website">${ICON_GLOBE}</a>` : ''}
+    </div>
     <div id="browsebody">
     <div id="c1"><div class="chips"><span class="chip">Loading aisles…</span></div></div><div id="c2"></div>
     <div class="chips sorts scroll" id="bsorts">${BROWSE_SORTS.map(([k, l]) => `<a class="chip ${k === 'new' ? 'ticket' : ''} ${f.sort === k ? 'on' : ''}" href="${link({ sort: k })}" data-replace>${esc(l || newLabel)}</a>`).join('')}</div>
