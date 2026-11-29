@@ -485,6 +485,7 @@ views.browse = async (q, store, via = 'browse') => {
       <p class="small muted sh-count" id="shcount">${total.toLocaleString('en-AU')} products</p>
       <form class="store-search" id="ssf" role="search" autocomplete="off"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>
         <input type="search" name="q" value="${esc(q.get('q') || '')}" placeholder="Search ${esc(RET[store])}" enterkeyhint="search" aria-label="Search ${esc(RET[store])}" aria-autocomplete="list" aria-controls="ssugg">
+        <button type="button" class="ss-clear" aria-label="Clear search"${q.get('q') ? '' : ' hidden'}>${ICON_X}</button>
         <div class="ss-list" id="ssugg" role="listbox" hidden></div></form></div></div>
     <div id="browsebody">
     <div id="c1"><div class="chips"><span class="chip">Loading aisles…</span></div></div><div id="c2"></div>
@@ -522,6 +523,11 @@ views.browse = async (q, store, via = 'browse') => {
   let t, sseq = 0;
   const closeSugg = () => { clearTimeout(t); ++sseq; sl.hidden = true; sl.innerHTML = ''; };
   const submit = (v) => { closeSugg(); sf.q.blur(); runSearch(v); };
+  // ✕ in the box: clears it and puts the aisles back (stays in this store).
+  const clr = sf.querySelector('.ss-clear');
+  const showClr = () => { clr.hidden = !sf.q.value; };
+  clr.onclick = () => { sf.q.value = ''; showClr(); closeSugg(); runSearch(''); };
+  sf.q.addEventListener('input', showClr);
   sf.q.addEventListener('input', () => {
     clearTimeout(t);
     const v = sf.q.value.trim();
@@ -573,8 +579,11 @@ const ICON_CAM = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3l2-
 const ICON_LIB = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-9 9"/></svg>';
 const ICON_BAR = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8V5a1 1 0 0 1 1-1h3M17 4h3a1 1 0 0 1 1 1v3M21 16v3a1 1 0 0 1-1 1h-3M7 20H4a1 1 0 0 1-1-1v-3M7 8v8M10 8v8M13.5 8v8M17 8v8"/></svg>';
 
+const ICON_BACK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>';
 function searchBox(term) {
+  // Results page (eBay-style): ‹ in front of the bar goes back to the empty Search page.
   return `<form id="sf" class="searchbox" role="search" autocomplete="off">
+    ${term ? `<button type="button" class="sb-back" id="sb-back" aria-label="Back to Search">${ICON_BACK}</button>` : ''}
     <div class="sb-field"><input type="search" name="q" value="${esc(term)}" placeholder="Search products or brands" enterkeyhint="search" aria-label="Search products or brands" aria-haspopup="dialog" readonly></div>
     <button type="button" class="sb-tool" id="sb-photo" aria-label="Search with a photo">${ICON_CAM}</button>
     <button type="button" class="sb-tool" id="sb-scan" aria-label="Scan a barcode">${ICON_BAR}</button></form>`;
@@ -590,10 +599,24 @@ function bindSearchBox() {
   const form = $('#sf'), input = form.q;
   $('#sb-photo').onclick = photoSearch;
   $('#sb-scan').onclick = () => openScanner().catch((e) => toast(e.message));
+  const back = $('#sb-back');
+  if (back) back.onclick = searchBack;
   form.onsubmit = (e) => { e.preventDefault(); openSearchLayer(input); };
   // The bar on the page only opens the full-screen search (opened from the tap itself so the keyboard comes up).
   input.addEventListener('click', () => openSearchLayer(input));
   input.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openSearchLayer(input); } });
+}
+
+/** On a Search & Compare results page (#/search?q=…), not the empty Search page. */
+function onSearchResults(hash = location.hash) {
+  const [path, query] = withoutMe(hash || '#/').slice(1).split('?');
+  return path.replace(/\/$/, '') === '/search' && !!new URLSearchParams(query || '').get('q')?.trim();
+}
+/** ‹ on a results page (or a swipe from the left edge): the empty Search page, bar cleared, photo/barcode note gone. */
+function searchBack() {
+  state.via = null;
+  closeSearchLayer(true);
+  fwGo('#/search');
 }
 
 // ----- Full-screen search (eBay-style) -----
@@ -1630,12 +1653,12 @@ $('#back-btn')?.addEventListener('click', () => fwBack());
 let edge = null;
 document.addEventListener('touchstart', (e) => {
   const t = e.touches[0];
-  edge = document.body.classList.contains('sub-page') && e.touches.length === 1 && t.clientX < 28 && $('#sheet').hidden ? { x: t.clientX, y: t.clientY } : null;
+  edge = (document.body.classList.contains('sub-page') || (onSearchResults() && !sov)) && e.touches.length === 1 && t.clientX < 28 && $('#sheet').hidden ? { x: t.clientX, y: t.clientY } : null;
 }, { passive: true });
 document.addEventListener('touchend', (e) => {
   if (!edge) return;
   const t = e.changedTouches[0];
-  if (t.clientX - edge.x > 70 && Math.abs(t.clientY - edge.y) < 60) fwBack();
+  if (t.clientX - edge.x > 70 && Math.abs(t.clientY - edge.y) < 60) { if (onSearchResults()) searchBack(); else fwBack(); }
   edge = null;
 }, { passive: true });
 // A notification tapped while the app is open: the service worker asks the page to go there (no new history entry).
