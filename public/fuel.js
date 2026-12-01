@@ -146,7 +146,7 @@ function watchView(onMove) {
 }
 
 // ---------- page ----------
-const st = { tab: 'near', center: null, pending: null, me: null, list: false, sel: null, route: null, routeView: 'route', points: [], corridor: 1, stations: [] };
+const st = { tab: 'near', center: null, pending: null, me: null, list: false, sel: null, route: null, points: [], corridor: 1, stations: [] };
 
 export async function page(q) {
   const { app, esc } = ctx;
@@ -178,7 +178,7 @@ function chipsBar() {
   return `<div class="fchips">
     <button class="fchip on" data-act="fuel">⛽ ${fuel.label}</button>
     <button class="fchip ${brands.length ? 'on' : ''}" data-act="brands">🏷 ${brands.length ? `Brands (${brands.length})` : 'Brands'}</button>
-    ${st.tab === 'near' ? '' : st.routeView === 'here' ? '<button class="fchip on" data-act="wholeroute">↺ Whole route</button>' : `<button class="fchip" data-act="corridor">Within ${st.corridor} km</button>`}
+    ${st.tab === 'near' ? '' : `<button class="fchip" data-act="corridor">Within ${st.corridor} km</button>`}
     <button class="fchip right" data-act="list">${st.list ? '🗺 Map' : '☰ List'}</button></div>`;
 }
 
@@ -201,7 +201,7 @@ function render(stations, center) {
   const ages = v.rows.map((s) => s.prices[v.fk].hours).filter((x) => x != null).sort((x, y) => x - y);
   if (info) info.innerHTML = v.rows.length
     ? `${v.rows.length} station${v.rows.length === 1 ? '' : 's'} with ${esc(FUELS.find((f) => f.k === v.fk).label)} prices${v.lo < v.hi ? ` · cheapest <b>${v.lo.toFixed(1)}</b> · dearest <b>${v.hi.toFixed(1)}</b>` : ` · <b>${v.lo.toFixed(1)}</b>`} ¢/L${ages.length ? ` · prices typically ${ago(ages[Math.floor(ages.length / 2)])}` : ''}`
-    : (st.tab === 'route' && st.routeView !== 'here' ? 'No prices for this fuel along the route. Try another fuel, more brands or a wider distance off the route.' : 'No prices for this fuel here. Try another fuel or more brands, or move the map.');
+    : (st.tab === 'route' ? 'No prices for this fuel along the route. Try another fuel, more brands or a wider distance off the route.' : 'No prices for this fuel here. Try another fuel or more brands, or move the map.');
   // markers
   if (gm) {
     clearMarkers();
@@ -250,7 +250,6 @@ function bindChips(reload) {
         s.querySelectorAll('[data-f]').forEach((x) => (x.onclick = () => { set(LS.fuel, x.dataset.f); close(); reload(); }));
       });
     }
-    if (act === 'wholeroute') { st.routeView = 'route'; if (st.route) fitRoute(st.route.path); reload(); return; }
     if (act === 'corridor') {
       const close = sheet(`<h3>How far off the route?</h3><div class="pills">${[0.5, 1, 2, 3].map((r) => `<button class="pill-btn ${r === st.corridor ? 'on' : ''}" data-c="${r}">${r} km</button>`).join('')}</div>`, (s) => {
         s.querySelectorAll('[data-c]').forEach((x) => (x.onclick = () => { st.corridor = Number(x.dataset.c); close(); reload(); }));
@@ -407,25 +406,13 @@ async function routeTab() {
     let route;
     try { route = await computeRoute(st.points); } catch (e) { document.getElementById('fz-info').textContent = e.message; return; }
     st.route = route;
-    st.routeView = 'route'; // 'route': stations along the route · 'here': every station in the map area (after ➤)
     const reload = async (force) => {
       const seq = ++vw.seq;
       const info = document.getElementById('fz-info'); if (!info) return;
       if (force) memo.clear();
-      try {
-        if (st.routeView === 'here') {
-          info.textContent = 'Loading prices…';
-          const list = await stationsIn((vw.user && viewArea()) || nearArea(st.me));
-          if (seq !== vw.seq) return;
-          render(list, st.me);
-          info.innerHTML = `Around you, in the map area. ${info.innerHTML}`;
-        } else {
-          info.textContent = 'Finding stations along the route…';
-          const list = await alongRoute(route, st.corridor);
-          if (seq !== vw.seq) return;
-          render(list, null);
-        }
-      } catch (e) { if (seq === vw.seq) info.textContent = e.message; }
+      info.textContent = 'Finding stations along the route…';
+      try { const list = await alongRoute(route, st.corridor); if (seq === vw.seq) render(list, null); }
+      catch (e) { if (seq === vw.seq) info.textContent = e.message; }
       document.querySelectorAll('.fchips').forEach((c) => c.outerHTML = chipsBar());
       bindChips(reload);
     };
@@ -433,14 +420,13 @@ async function routeTab() {
       await mapIn(document.getElementById('fz-map'), route.path[0], 12);
       fitRoute(route.path);
       gm.line = new google.maps.Polyline({ map: gm.map, path: route.path, strokeColor: '#5B2BE0', strokeOpacity: 0.85, strokeWeight: 5 });
-      watchView(() => { if (st.routeView === 'here') reload(); });
       whereAmI().then((h) => { if (h && gm) { st.me = h; meMarker(h); } }); // blue dot for where you are now
     } catch {}
-    // ➤ jumps to where you are and shows every price around you (the route stays drawn); ↺ Whole route goes back.
+    // ➤ only moves the map to where you are (blue dot). Prices stay those along the route.
     document.getElementById('fz-loc').onclick = async () => {
       const h = await whereAmI();
       if (!h) return toast('Location not allowed');
-      st.me = h; meMarker(h); st.routeView = 'here'; fitAround(h); reload();
+      st.me = h; meMarker(h); fitAround(h);
     };
     res.insertAdjacentHTML('afterbegin', `<p class="small" style="margin:12px 0 6px">${route.km.toFixed(1)} km · about ${route.mins} min drive
       <button class="btn small light" id="saveroute" style="margin-left:8px">★ Save route</button></p>`);
