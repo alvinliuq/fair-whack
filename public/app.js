@@ -648,11 +648,6 @@ function closeSearchLayer(fromPop) {
   if (s.input) s.input.blur();
   if (!fromPop && history.state && history.state.sov) history.back();
 }
-addEventListener('popstate', () => {
-  const s = sov;
-  if (!s) { if (pendingSearch) { const to = pendingSearch; pendingSearch = ''; fwGo(to); } return; }
-  closeSearchLayer(true);
-});
 let pendingSearch = '';
 function openSearchLayer(pageInput) {
   if (sov) return;
@@ -1417,7 +1412,7 @@ async function maybeAskPush() {
 
 
 // ----- More, profile, Save More modules (FW2.0): public/profile.js, loaded on demand -----
-const logout = async () => { await api('/api/logout', { method: 'POST' }); state.me = null; state.saved = new Map(); state.savedTwins = new Map(); saveBack([]); location.replace('#/login'); };
+const logout = async () => { await api('/api/logout', { method: 'POST' }); state.me = null; state.saved = new Map(); state.savedTwins = new Map(); fwGo('#/login'); };
 let profMod;
 async function prof() {
   if (!profMod) { profMod = await import('/profile.js?v=15'); profMod.init({ api, esc, toast, app, state, logout, setHomeStores: (stores) => saveHomePick({ ...homePick(), stores: stores.filter((r) => STORES.includes(r)) }) }); }
@@ -1622,10 +1617,12 @@ addEventListener('scroll', () => { if (keptHome.leaving) keptHome.lastY = scroll
 const withoutMe = (h) => h.replace(/([?&])me=1(&|$)/, (m, a, b) => (b ? a : '')).replace(/[?&]$/, '') || '#/';
 const withMe = (h) => (/[?&]me=1\b/.test(h) ? h : `${h || '#/'}${h.includes('?') ? '&' : '?'}me=1`);
 function markMe(on) { history.replaceState(history.state, '', on ? withMe(location.hash) : withoutMe(location.hash)); }
-// The 5 tab pages (Home, Browse, Search, My List, More) are the top level. The app never adds entries to the
-// browser's history (every move replaces the current one), so on a tab page there is nothing to swipe back or
-// forward to: the phone's edge swipe simply does nothing. Pages inside a tab keep their own way back here
-// (fw.back in sessionStorage), used by the back arrow in the top bar and by a swipe from the left edge.
+// The 5 tab pages (Home, Browse, Search, My List, More) are the top level: history depth 0. Opening a page inside
+// a tab adds one real browser history step (depth 1, 2…), so the back arrow, a swipe from the left edge, the phone's
+// own back gesture (iPhone Safari) and Android's back button all go back the same way, to the page it came from.
+// Going to a tab page goes back down to depth 0 and replaces that step, so on a tab page there is nothing to go back
+// to, and a forward swipe there is undone straight away.
+// If the steps are ever lost (e.g. the app was reloaded on a product page), the back arrow goes to the highlighted tab.
 const TAB_ROOTS = ['home', 'browse', 'search', 'lists', 'more'];
 function isTabRoot(hash = location.hash) {
   const parts = withoutMe(hash || '#/').slice(1).split('?')[0].split('/').filter(Boolean);
@@ -1633,28 +1630,56 @@ function isTabRoot(hash = location.hash) {
   return TAB_ROOTS.includes(name) && parts.length <= 1;
 }
 const TAB_HOME = { home: '#/', browse: '#/browse', search: '#/search', lists: '#/lists', more: '#/more' };
-const backStack = () => { try { return JSON.parse(sessionStorage.getItem('fw.back')) || []; } catch { return []; } };
-const saveBack = (a) => { try { sessionStorage.setItem('fw.back', JSON.stringify(a.slice(-40))); } catch {} };
-/** Go to a page without adding to the browser's history. replace: true = this move is not a step to come back to. */
+const isRootHash = (h) => isTabRoot(h) || /^#\/(login|welcome)\b/.test(h || '');
+const depth = () => history.state?.fwd || 0;
+const curTab = () => document.querySelector('#tabs a.on')?.dataset.tab || 'home';
+let shownDepth = depth(), pendingRoot = null, bouncing = false, lastPop = 0, lastRouted = null;
+try { sessionStorage.removeItem('fw.back'); } catch {} // the old way back (before real history steps)
+function navTo(fromHash) { leftHash = withoutMe(fromHash || '#/'); route(); }
+/** Go to a page. replace: true = this move is not a step to come back to (tabs inside a page). */
 function fwGo(to, { replace = false } = {}) {
   to = String(to || '#/');
   if (to.startsWith('/#')) to = to.slice(1);
   const cur = location.hash || '#/';
-  if (isTabRoot(to)) saveBack([]);
-  else if (!replace && to !== cur) saveBack([...backStack(), cur]);
   if (to === cur || (to === '#/' && cur === '')) { route(); return; }
-  location.replace(to);
+  const d = depth();
+  if (isRootHash(to)) {
+    // Back down to the tab level first (popstate below finishes the move), so nothing is left to go back to.
+    if (d > 0) { pendingRoot = to; history.go(-d); return; }
+    history.replaceState({ fwd: 0 }, '', to);
+  } else if (history.state?.sov) {
+    // Leaving from the full-screen search: its step is a copy of the page under it, so use it for the new page.
+    history.replaceState({ fwd: d + 1 }, '', to);
+  } else if (replace) {
+    history.replaceState({ fwd: d }, '', to);
+  } else {
+    history.pushState({ fwd: d + 1 }, '', to);
+  }
+  shownDepth = depth();
+  navTo(cur);
 }
 /** One step back from a page inside a tab: where it came from, or else its tab page. */
 function fwBack() {
-  const a = backStack();
-  const prev = a.pop();
-  saveBack(a);
-  const tab = document.querySelector('#tabs a.on')?.dataset.tab || 'home';
-  location.replace(prev || TAB_HOME[tab] || '#/');
+  if (depth() > 0) { history.back(); return; }
+  fwGo(TAB_HOME[curTab()] || '#/');
 }
+addEventListener('popstate', () => {
+  lastPop = Date.now();
+  if (sov) { closeSearchLayer(true); shownDepth = depth(); return; }
+  if (pendingSearch) { const to = pendingSearch; pendingSearch = ''; shownDepth = depth(); fwGo(to); return; }
+  const d = depth();
+  if (bouncing) { bouncing = false; shownDepth = d; return; }
+  if (pendingRoot !== null) {
+    const to = pendingRoot, from = lastRouted; pendingRoot = null;
+    history.replaceState({ fwd: 0 }, '', to); shownDepth = 0;
+    navTo(from); return;
+  }
+  // A forward swipe on a tab page: undo it (tab pages have no forward).
+  if (d > shownDepth && isRootHash(lastRouted)) { bouncing = true; history.go(shownDepth - d); return; }
+  shownDepth = d; // a different page: the hashchange that follows shows it
+});
 window.fwGo = fwGo; window.fwBack = fwBack;
-// Every link to an app page goes through fwGo (no history). data-replace links (tabs inside a page) don't add a step back.
+// Every link to an app page goes through fwGo. data-replace links (tabs inside a page) don't add a step back.
 document.addEventListener('click', (e) => {
   const a = e.target.closest('a[href^="#/"], a[href="#"]');
   if (!a || a.getAttribute('href') === '#' || e.defaultPrevented || e.metaKey || e.ctrlKey || e.shiftKey || a.target === '_blank') return;
@@ -1667,12 +1692,16 @@ $('#back-btn')?.addEventListener('click', () => fwBack());
 let edge = null;
 document.addEventListener('touchstart', (e) => {
   const t = e.touches[0];
-  edge = (document.body.classList.contains('sub-page') || (onSearchResults() && !sov)) && e.touches.length === 1 && t.clientX < 28 && $('#sheet').hidden ? { x: t.clientX, y: t.clientY } : null;
+  edge = (document.body.classList.contains('sub-page') || (onSearchResults() && !sov)) && e.touches.length === 1 && t.clientX < 28 && $('#sheet').hidden ? { x: t.clientX, y: t.clientY, at: Date.now() } : null;
 }, { passive: true });
 document.addEventListener('touchend', (e) => {
   if (!edge) return;
   const t = e.changedTouches[0];
-  if (t.clientX - edge.x > 70 && Math.abs(t.clientY - edge.y) < 60) { if (onSearchResults()) searchBack(); else fwBack(); }
+  if (t.clientX - edge.x > 70 && Math.abs(t.clientY - edge.y) < 60) {
+    // iPhone Safari / Chrome have their own edge-swipe back: let it go first, and only step in if it didn't.
+    const at = edge.at;
+    setTimeout(() => { if (lastPop >= at) return; if (onSearchResults()) searchBack(); else fwBack(); }, 350);
+  }
   edge = null;
 }, { passive: true });
 // A notification tapped while the app is open: the service worker asks the page to go there (no new history entry).
@@ -1683,6 +1712,7 @@ async function route() {
     history.replaceState(history.state, '', withoutMe(location.hash));
     if (state.me) setTimeout(() => soc().then((m) => m.meSheet()).catch(() => {}), 0);
   }
+  lastRouted = location.hash || '#/';
   const [path, query] = (location.hash.slice(1) || '/').split('?');
   const q = new URLSearchParams(query || '');
   const parts = path.split('/').filter(Boolean);
@@ -1770,7 +1800,10 @@ document.addEventListener('click', (e) => {
   e.preventDefault(); e.stopPropagation();
   fwGo(`#/same/${encodeURIComponent(t.dataset.same)}`);
 }, true);
-addEventListener('hashchange', (e) => { leftHash = withoutMe(new URL(e.oldURL).hash || '#/'); route(); });
+addEventListener('hashchange', (e) => {
+  if (bouncing || (location.hash || '#/') === lastRouted) return; // already shown (or a forward swipe being undone)
+  leftHash = withoutMe(new URL(e.oldURL).hash || '#/'); route();
+});
 // Tabs inside a page (Fuel: Nearby/Route/Saved, Bills: Electricity/Gas) are data-replace links: fwGo with replace.
 // Keep the app at its own size: no pinch zoom (iPhone ignores user-scalable=no in Safari).
 ['gesturestart', 'gesturechange', 'gestureend'].forEach((t) => document.addEventListener(t, (e) => e.preventDefault(), { passive: false }));
