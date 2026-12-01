@@ -429,8 +429,8 @@ export async function campaignEditor(id) {
     try {
       if (b.dataset.st === 'live') await save();
       const r = await api(`/api/admin/campaigns/${encodeURIComponent(c.id)}/status`, { method: 'POST', body: { status: b.dataset.st } });
-      toast(b.dataset.st === 'live' ? (r.alerts?.demo ? 'Live as a beta demo (no push alerts)' : r.alerts ? `Live · ${r.alerts.sent} brand alert${r.alerts.sent === 1 ? '' : 's'} sent` : 'Scheduled: goes live on its start date') : 'Saved');
-      campaignEditor(c.id);
+      toast(b.dataset.st === 'live' ? (r.alerts?.demo ? 'Live as a beta demo (no push alerts)' : r.alerts ? `Live · ${r.alerts.sent} brand alert${r.alerts.sent === 1 ? '' : 's'} sent` : 'Scheduled: goes live on its start date') : b.dataset.st === 'paused' ? 'Paused' : 'Saved');
+      if (b.dataset.st === 'paused') window.fwBack(); else campaignEditor(c.id);
     } catch (err) { $('#cerr').textContent = err.message; }
   }));
   const del = $('#cdel');
