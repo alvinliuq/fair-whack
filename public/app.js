@@ -666,7 +666,7 @@ function openSearchLayer(pageInput) {
   document.body.classList.add('sov-open');
   const form = el.querySelector('form'), input = form.q, list = el.querySelector('.sov-list'), clr = el.querySelector('.sov-clear');
   sov = { el, input: pageInput };
-  history.pushState({ ...(history.state || {}), sov: 1 }, '', location.href);
+  if (!NO_HIST) history.pushState({ ...(history.state || {}), sov: 1 }, '', location.href); // Android back closes it
   input.value = pageInput.value;
   input.focus();
 
@@ -1633,6 +1633,12 @@ const TAB_HOME = { home: '#/', browse: '#/browse', search: '#/search', lists: '#
 const isRootHash = (h) => isTabRoot(h) || /^#\/(login|welcome)\b/.test(h || '');
 const depth = () => history.state?.fwd || 0;
 const curTab = () => document.querySelector('#tabs a.on')?.dataset.tab || 'home';
+// iPhone/iPad: the phone's own edge swipe goes to ANY page left in the browser's history, back or forward, and pages
+// can't be removed from it. So on iOS the app adds nothing to the history at all (every move replaces the current
+// entry): on a tab page there is nothing to swipe to. Pages inside a tab keep their way back in iosStack, used by the
+// back arrow and the app's own swipe from the left edge. Android has no forward swipe, so it keeps real history steps.
+const NO_HIST = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+let iosStack = [];
 let shownDepth = depth(), pendingRoot = null, bouncing = false, lastPop = 0, lastRouted = null;
 try { sessionStorage.removeItem('fw.back'); } catch {} // the old way back (before real history steps)
 function navTo(fromHash) { leftHash = withoutMe(fromHash || '#/'); route(); }
@@ -1642,6 +1648,12 @@ function fwGo(to, { replace = false } = {}) {
   if (to.startsWith('/#')) to = to.slice(1);
   const cur = location.hash || '#/';
   if (to === cur || (to === '#/' && cur === '')) { route(); return; }
+  if (NO_HIST) {
+    if (isRootHash(to)) iosStack = [];
+    else if (!replace) iosStack = [...iosStack, cur].slice(-40);
+    history.replaceState({ fwd: 0 }, '', to); shownDepth = 0;
+    navTo(cur); return;
+  }
   const d = depth();
   if (isRootHash(to)) {
     // Back down to the tab level first (popstate below finishes the move), so nothing is left to go back to.
@@ -1661,6 +1673,11 @@ function fwGo(to, { replace = false } = {}) {
 }
 /** One step back from a page inside a tab: where it came from, or else its tab page. */
 function fwBack() {
+  if (NO_HIST) {
+    const cur = location.hash || '#/', prev = iosStack.pop();
+    history.replaceState({ fwd: 0 }, '', prev || TAB_HOME[curTab()] || '#/');
+    navTo(cur); return;
+  }
   if (depth() > 0) { history.back(); return; }
   fwGo(TAB_HOME[curTab()] || '#/');
 }
@@ -1671,7 +1688,7 @@ let trimming = false, trimTimer = 0;
 function trimForward() {
   clearTimeout(trimTimer);
   trimTimer = setTimeout(() => {
-    if (sov || trimming || pendingRoot !== null || pendingSearch || depth() !== 0 || !isRootHash(location.hash || '#/')) return;
+    if (NO_HIST || sov || trimming || pendingRoot !== null || pendingSearch || depth() !== 0 || !isRootHash(location.hash || '#/')) return;
     trimming = true;
     history.pushState({ fwd: 0, trim: 1 }, '', location.hash || '#/');
     history.back();
@@ -1712,9 +1729,33 @@ document.addEventListener('touchstart', (e) => {
   const t = e.touches[0];
   edge = (document.body.classList.contains('sub-page') || (onSearchResults() && !sov)) && e.touches.length === 1 && t.clientX < 28 && $('#sheet').hidden ? { x: t.clientX, y: t.clientY, at: Date.now() } : null;
 }, { passive: true });
+// On iOS the page follows the finger while swiping back from the left edge (the phone's own swipe has nothing to show).
+const swipeEl = () => document.querySelector('#app');
+document.addEventListener('touchmove', (e) => {
+  if (!edge || !NO_HIST) return;
+  const t = e.touches[0], dx = t.clientX - edge.x;
+  if (!edge.moving && (Math.abs(t.clientY - edge.y) > 30 && Math.abs(t.clientY - edge.y) > dx)) { edge = null; return; }
+  if (dx > 8) { edge.moving = true; const el = swipeEl(); if (el) { el.style.transition = 'none'; el.style.transform = `translateX(${dx}px)`; } }
+}, { passive: true });
+const settleSwipe = (done) => {
+  const el = swipeEl(); if (!el || !el.style.transform) return done && done();
+  if (done) {
+    el.style.transition = 'transform .16s ease-out'; el.style.transform = `translateX(${innerWidth}px)`;
+    setTimeout(() => { el.style.transition = 'none'; el.style.transform = ''; done(); }, 160);
+  } else {
+    el.style.transition = 'transform .18s ease-out'; el.style.transform = '';
+    setTimeout(() => { el.style.transition = ''; }, 200);
+  }
+};
+document.addEventListener('touchcancel', () => { if (edge && NO_HIST) settleSwipe(); edge = null; }, { passive: true });
 document.addEventListener('touchend', (e) => {
   if (!edge) return;
   const t = e.changedTouches[0];
+  if (NO_HIST) {
+    const go = t.clientX - edge.x > 70 && Math.abs(t.clientY - edge.y) < 80;
+    settleSwipe(go ? () => { if (onSearchResults()) searchBack(); else fwBack(); } : null);
+    edge = null; return;
+  }
   if (t.clientX - edge.x > 70 && Math.abs(t.clientY - edge.y) < 60) {
     // iPhone Safari / Chrome have their own edge-swipe back: let it go first, and only step in if it didn't.
     const at = edge.at;
