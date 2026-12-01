@@ -1647,6 +1647,7 @@ function fwGo(to, { replace = false } = {}) {
     // Back down to the tab level first (popstate below finishes the move), so nothing is left to go back to.
     if (d > 0) { pendingRoot = to; history.go(-d); return; }
     history.replaceState({ fwd: 0 }, '', to);
+    trimForward();
   } else if (history.state?.sov) {
     // Leaving from the full-screen search: its step is a copy of the page under it, so use it for the new page.
     history.replaceState({ fwd: d + 1 }, '', to);
@@ -1663,20 +1664,37 @@ function fwBack() {
   if (depth() > 0) { history.back(); return; }
   fwGo(TAB_HOME[curTab()] || '#/');
 }
+// Going back to a tab page leaves the page you came from as a "forward" step, and iPhone's swipe from the right edge
+// would bring it back. trimForward() replaces it: a new step pushed here drops everything forward, and going back
+// off it leaves only a placeholder copy of this same tab page ahead, which is undone at once if it is ever reached.
+let trimming = false, trimTimer = 0;
+function trimForward() {
+  clearTimeout(trimTimer);
+  trimTimer = setTimeout(() => {
+    if (sov || trimming || pendingRoot !== null || pendingSearch || depth() !== 0 || !isRootHash(location.hash || '#/')) return;
+    trimming = true;
+    history.pushState({ fwd: 0, trim: 1 }, '', location.hash || '#/');
+    history.back();
+  }, 60);
+}
 addEventListener('popstate', () => {
+  if (trimming) { trimming = false; shownDepth = depth(); return; } // our own step off the placeholder
   lastPop = Date.now();
-  if (sov) { closeSearchLayer(true); shownDepth = depth(); return; }
+  if (sov) { closeSearchLayer(true); shownDepth = depth(); trimForward(); return; }
   if (pendingSearch) { const to = pendingSearch; pendingSearch = ''; shownDepth = depth(); fwGo(to); return; }
   const d = depth();
-  if (bouncing) { bouncing = false; shownDepth = d; return; }
+  if (bouncing) { bouncing = false; shownDepth = d; trimForward(); return; }
   if (pendingRoot !== null) {
     const to = pendingRoot, from = lastRouted; pendingRoot = null;
     history.replaceState({ fwd: 0 }, '', to); shownDepth = 0;
-    navTo(from); return;
+    navTo(from); trimForward(); return;
   }
-  // A forward swipe on a tab page: undo it (tab pages have no forward).
-  if (d > shownDepth && isRootHash(lastRouted)) { bouncing = true; history.go(shownDepth - d); return; }
+  // A forward swipe on a tab page: undo it (tab pages have no forward). The placeholder and an old search-screen
+  // step are forward steps too.
+  const st = history.state || {};
+  if (isRootHash(lastRouted) && (d > shownDepth || st.trim || st.sov)) { bouncing = true; history.go(st.trim || st.sov ? -1 : shownDepth - d); return; }
   shownDepth = d; // a different page: the hashchange that follows shows it
+  if (d === 0) trimForward(); // back on a tab page: drop the page you came from
 });
 window.fwGo = fwGo; window.fwBack = fwBack;
 // Every link to an app page goes through fwGo. data-replace links (tabs inside a page) don't add a step back.
@@ -1815,3 +1833,4 @@ document.addEventListener('touchmove', (e) => { if (e.touches.length > 1) e.prev
 document.addEventListener('focusout', () => { if (window.visualViewport && visualViewport.scale > 1) window.scrollTo(window.scrollX, window.scrollY); });
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
 route();
+trimForward(); // forward steps left from before a reload
