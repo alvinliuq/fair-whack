@@ -1023,8 +1023,14 @@ body.sov-open { overflow: hidden; }
 .list-filters .cat-toggles { align-self: stretch; margin-bottom: 8px; }
 .list-filters .store-btn { margin-bottom: 4px; }
 .cat-sec { margin-top: 14px; }
-.cat-h { display: flex; align-items: center; gap: 7px; font-size: 14.5px; font-weight: 800; margin: 0 2px 7px; color: var(--ink); }
-.cat-h span { font-size: 11.5px; font-weight: 700; color: var(--grape-d); background: var(--lilac-soft); border-radius: 999px; padding: 2px 8px; }
+.cat-h { display: flex; align-items: center; gap: 7px; width: 100%; font: inherit; font-size: 14.5px; font-weight: 800; margin: 0 0 7px; padding: 4px 2px; color: var(--ink); background: none; border: 0; cursor: pointer; text-align: left; -webkit-tap-highlight-color: transparent; }
+.cat-h .chev { font-size: 20px; line-height: 1; color: var(--grape-d); width: 12px; transition: transform .15s; transform: rotate(90deg); }
+.cat-sec.shut .cat-h .chev { transform: rotate(0deg); }
+.cat-h .cnt { font-size: 11.5px; font-weight: 700; color: var(--grape-d); background: var(--lilac-soft); border-radius: 999px; padding: 2px 8px; }
+.cat-h .sp { margin-left: auto; font-size: 12px; font-weight: 700; color: var(--save); }
+.cat-sec.shut .card { display: none; }
+.cat-sec.shut { margin-top: 4px; }
+.cat-sec.shut + .cat-sec { margin-top: 4px; }
 .cat-sec .card { padding: 2px 14px; }
 .cat-pick { margin: 0 0 12px; }
 .cat-pick .chip, .fixed-cats .chip { cursor: pointer; }
@@ -1038,3 +1044,11 @@ body.sov-open { overflow: hidden; }
 .cat-rows .r { gap: 8px; }
 .cat-rows .r .btn { flex: none; }
 .newcat-row[hidden] { display: none; }
+.list-filters { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; }
+.fold-all { margin-left: auto; background: none; border: 0; font: inherit; font-size: 13px; font-weight: 700; color: var(--grape-d); cursor: pointer; padding: 6px 2px; }
+.mine-cat { margin: 0 0 10px; }
+.cat-btn span { max-width: 170px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mine-filters { margin-bottom: 10px; }
+.fold-row { display: flex; justify-content: flex-end; margin: -6px 0 -6px; }
+.fold-row .fold-all[hidden] { display: none; }
+.cat-toggles { margin-bottom: 8px; }

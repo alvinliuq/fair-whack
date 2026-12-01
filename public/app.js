@@ -278,7 +278,7 @@ async function markHomeLowest(el, pool) {
 }
 function renderMine(el, d) {
   const pick = homePick();
-  // Categories: "All products" each time the app opens (kept in memory only), then any mix.
+  // Categories: "All categories" each time the app opens (kept in memory only), then any mix.
   const all = d.byStore || [];
   const catNames = [...(d.categories || []).map((c) => c.name), ...new Set(all.map((o) => o.listCat).filter((c) => !(d.categories || []).some((x) => x.name === c)))];
   const itemsIn = (c) => new Set(all.filter((o) => o.listCat === c).map((o) => o.itemId)).size;
@@ -318,28 +318,14 @@ function renderMine(el, d) {
   if (sel.length) pool.sort((a, b) => (b.saving || 0) - (a.saving || 0));
   $('#minepick').innerHTML = '<a class="list-pick one" href="#/lists">My List ›</a>';
   const catRow = catToggles(catNames, counts, csel, new Set(all.map((o) => o.itemId)).size);
-  const toggles = stores.length > 1 ? `<div class="toggles" role="group" aria-label="Stores">
-      <button type="button" class="toggle all" data-store="" aria-pressed="${!sel.length}"><span class="tick" aria-hidden="true">✓</span>All stores</button>
-      ${stores.map((r) => `<button type="button" class="toggle ${r}" data-store="${r}" aria-pressed="${sel.includes(r)}"><span class="tick" aria-hidden="true">✓</span>${RET[r]}</button>`).join('')}
-    </div>` : '';
+  const filters = catRow + storeToggles(stores, sel);
   let body;
   if (!inList.length) body = `<div class="rail-empty"><b>Nothing from your list is on special right now</b>Tap ♡ on any product to watch it.<p style="margin:10px 0 0"><a class="btn small" href="#/browse">Browse products</a></p></div>`;
   else body = `<div class="rail" tabindex="0" aria-label="Your items on special, swipe for more">${pool.map(tile).join('')}<div class="rail-end"><a href="#/lists"><span aria-hidden="true">→</span>See My List</a></div></div>`;
-  el.innerHTML = catRow + toggles + (inList.length ? `<p class="sec-sub" style="margin-top:0">${sel.length ? `${pool.length} on special` : `${pool.length} item${pool.length === 1 ? '' : 's'} on special · lowest price shown`}</p>` : '') + body;
+  el.innerHTML = filters + (inList.length ? `<p class="sec-sub" style="margin-top:0">${sel.length ? `${pool.length} on special` : `${pool.length} item${pool.length === 1 ? '' : 's'} on special · lowest price shown`}</p>` : '') + body;
   markHomeLowest(el, pool);
-  el.querySelectorAll('[data-store]').forEach((b) => (b.onclick = () => {
-    const r = b.dataset.store;
-    let next = r ? (sel.includes(r) ? sel.filter((x) => x !== r) : [...sel, r]) : [];
-    if (next.length === stores.length) next = [];
-    saveHomePick({ ...homePick(), stores: next });
-    renderMine(el, d);
-  }));
-  el.querySelectorAll('.cat-toggles [data-cat]').forEach((b) => (b.onclick = () => {
-    const x = el.querySelector('.cat-toggles').scrollLeft;
-    state.homeCatSel = nextCats(state.homeCatSel, b.dataset.cat, shownCats);
-    renderMine(el, d);
-    const t = el.querySelector('.cat-toggles'); if (t) t.scrollLeft = x;
-  }));
+  bindStoreToggles(el, stores, sel, (next) => { saveHomePick({ ...homePick(), stores: next }); renderMine(el, d); });
+  bindCatToggles(el, csel, shownCats, (next) => { state.homeCatSel = next; renderMine(el, d); });
 }
 
 function bargainTiles(el, stores) {
@@ -1205,31 +1191,7 @@ const LIST_STORES = 'fw.listStores';
 const listStores = () => { try { return JSON.parse(localStorage.getItem(LIST_STORES) || '{}'); } catch { return {}; } };
 function setListStores(id, arr) { const m = listStores(); if (arr.length) m[id] = arr; else delete m[id]; try { localStorage.setItem(LIST_STORES, JSON.stringify(m)); } catch {} }
 
-/** Store filter for a list: a small button next to Edit ("All stores" or the stores picked). */
 function storeLabel(sel) { return !sel.length ? 'All stores' : sel.length === 1 ? RET[sel[0]] : `${sel.length} stores`; }
-function storeSheet(l, stores, onDone) {
-  let sel = (listStores()[l.id] || []).filter((r) => stores.includes(r));
-  sheet(`<h3>Stores for “${esc(l.name)}”</h3><p class="small muted" style="margin-top:-4px">Show prices from all stores, or only the ones you pick.</p>
-    <div class="card list-rows store-pick" id="sp"></div><button class="btn block" id="ok">Done</button>`, (sh, close) => {
-    const box = $('#sp', sh);
-    const draw = () => {
-      box.innerHTML = [['', 'All stores'], ...stores.map((r) => [r, RET[r]])].map(([r, name]) => {
-        const on = r ? sel.includes(r) : !sel.length;
-        return `<button type="button" class="r sp-row" data-r="${r}" aria-pressed="${on}">${r ? `<span class="dot ret ${r}"></span>` : '<span class="dot all"></span>'}<span class="n"><b>${esc(name)}</b></span><span class="sp-tick" aria-hidden="true">${on ? '✓' : ''}</span></button>`;
-      }).join('');
-    };
-    draw();
-    box.onclick = (e) => {
-      const b = e.target.closest('[data-r]');
-      if (!b) return;
-      const r = b.dataset.r;
-      sel = !r ? [] : sel.includes(r) ? sel.filter((x) => x !== r) : [...sel, r];
-      if (sel.length === stores.length) sel = [];
-      draw();
-    };
-    $('#ok', sh).onclick = () => { setListStores(l.id, sel); close(); onDone(); };
-  });
-}
 
 function itemRow(i, sel) {
   state.products.set(i.product.id, i.product);
@@ -1248,13 +1210,43 @@ function itemRow(i, sel) {
 
 const listStoresOf = (l) => STORES.filter((r) => l.items.some((i) => i.offers.some((o) => o.retailer === r)));
 const CAT_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 12.6V4.5a1 1 0 0 1 1-1h8.1l8 8a1.4 1.4 0 0 1 0 2l-7.1 7.1a1.4 1.4 0 0 1-2 0z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><circle cx="8.2" cy="8.2" r="1.7" fill="currentColor"/></svg>';
-/** Category toggles: "All products" + each category that has something, with counts; pick any mix. */
+/** Store filter, the same everywhere: "All stores" + each store, swipe for more, pick any mix. */
+function storeToggles(stores, sel) {
+  if (stores.length < 2) return '';
+  return `<div class="toggles" role="group" aria-label="Stores">
+      <button type="button" class="toggle all" data-store="" aria-pressed="${!sel.length}"><span class="tick" aria-hidden="true">✓</span>All stores</button>
+      ${stores.map((r) => `<button type="button" class="toggle ${r}" data-store="${r}" aria-pressed="${sel.includes(r)}"><span class="tick" aria-hidden="true">✓</span>${RET[r]}</button>`).join('')}
+    </div>`;
+}
+function bindStoreToggles(el, stores, sel, save) {
+  el.querySelectorAll('.toggles [data-store]').forEach((b) => (b.onclick = () => {
+    const r = b.dataset.store;
+    const x = b.closest('.toggles').scrollLeft;
+    let next = r ? (sel.includes(r) ? sel.filter((y) => y !== r) : [...sel, r]) : [];
+    if (next.length === stores.length) next = [];
+    save(next);
+    const t = el.querySelector('.toggles[aria-label=Stores]'); if (t) t.scrollLeft = x;
+  }));
+}
+/** My List sections folded shut (kept on this device). */
+const LIST_FOLD = 'fw.listFolded';
+const listFolded = () => { try { return new Set(JSON.parse(localStorage.getItem(LIST_FOLD) || '[]')); } catch { return new Set(); } };
+function setListFolded(set) { try { localStorage.setItem(LIST_FOLD, JSON.stringify([...set])); } catch {} }
+
+/** Category toggles: "All categories" + each category that has something, with counts; swipe for more, pick any mix. */
 function catToggles(cats, counts, sel, total) {
   const shown = cats.filter((c) => counts.get(c));
   if (shown.length < 2) return '';
   return `<div class="toggles cat-toggles" role="group" aria-label="Categories">
-    <button type="button" class="toggle all" data-cat="" aria-pressed="${!sel.length}"><span class="tick" aria-hidden="true">✓</span>All products <span class="n">${total}</span></button>
+    <button type="button" class="toggle all" data-cat="" aria-pressed="${!sel.length}"><span class="tick" aria-hidden="true">✓</span>All categories <span class="n">${total}</span></button>
     ${shown.map((c) => `<button type="button" class="toggle" data-cat="${esc(c)}" aria-pressed="${sel.includes(c)}"><span class="tick" aria-hidden="true">✓</span>${esc(c)} <span class="n">${counts.get(c)}</span></button>`).join('')}</div>`;
+}
+function bindCatToggles(el, sel, shown, save) {
+  el.querySelectorAll('.cat-toggles [data-cat]').forEach((b) => (b.onclick = () => {
+    const x = b.closest('.cat-toggles').scrollLeft;
+    save(nextCats(sel, b.dataset.cat, shown));
+    const t = el.querySelector('.cat-toggles'); if (t) t.scrollLeft = x;
+  }));
 }
 /** Next selection after tapping a category toggle (all of them picked = All). */
 function nextCats(sel, c, shownCount) {
@@ -1272,7 +1264,9 @@ function listBody(l, cats) {
     .map((c) => [c, l.items.filter((i) => i.category === c).map((i) => itemRow(i, sel)).filter(Boolean)])
     .filter(([, rows]) => rows.length);
   if (!groups.length) return `<div class="card"><div class="empty" style="padding:14px">Nothing here at ${sel.map((r) => RET[r]).join(' or ')}.</div></div>`;
-  return groups.map(([c, rows]) => `<section class="cat-sec"><h3 class="cat-h">${esc(c)}<span>${rows.length}</span></h3><div class="card"><div class="list-rows">${rows.join('')}</div></div></section>`).join('');
+  const folded = listFolded();
+  return groups.map(([c, rows]) => { const shut = folded.has(c); const sp = l.items.filter((i) => i.category === c && i.best.special).length;
+    return `<section class="cat-sec ${shut ? 'shut' : ''}" data-cat="${esc(c)}"><button type="button" class="cat-h" aria-expanded="${!shut}"><span class="chev" aria-hidden="true">›</span>${esc(c)}<span class="cnt">${rows.length}</span>${shut && sp ? `<span class="sp">${sp} on special</span>` : ''}</button><div class="card"><div class="list-rows">${rows.join('')}</div></div></section>`; }).join('');
 }
 
 views.lists = async () => {
@@ -1293,17 +1287,24 @@ views.lists = async () => {
       app.innerHTML = `<div class="title-row"><h1>My List</h1><span class="spacer"></span>
           <button class="round-btn" id="mancats" aria-label="Categories">${CAT_ICON}</button></div>
         <p class="lead small">${l.items.length} item${l.items.length === 1 ? '' : 's'}${onSpecial ? ` · <span class="hot">${onSpecial} on special</span>` : ''}. Prices are the cheapest matching offer at the stores you pick. ${HEART_KEY}</p>
-        <div class="list-filters">${catToggles(cats, counts, state.listCatSel, l.items.length)}
-          ${stores.length > 1 ? `<button class="btn small light store-btn" id="stores"><span>${esc(storeLabel(ssel))}</span><svg viewBox="0 0 10 6" aria-hidden="true"><path d="M1 1l4 4 4-4"/></svg></button>` : ''}</div>
+        ${catToggles(cats, counts, state.listCatSel, l.items.length)}
+        ${storeToggles(stores, ssel)}
+        <div class="fold-row"><button type="button" class="fold-all" id="foldall"></button></div>
         <div id="listbody">${listBody(l, cats)}</div>
         <div id="pushbox" style="margin-top:14px"></div>`;
-      app.querySelectorAll('.cat-toggles [data-cat]').forEach((b) => (b.onclick = () => {
-        const x = app.querySelector('.cat-toggles').scrollLeft;
-        state.listCatSel = nextCats(state.listCatSel, b.dataset.cat, shownCount);
-        draw();
-        const t = app.querySelector('.cat-toggles'); if (t) t.scrollLeft = x;
+      bindCatToggles(app, state.listCatSel, shownCount, (next) => { state.listCatSel = next; draw(); });
+      bindStoreToggles(app, stores, ssel, (next) => { setListStores(l.id, next); draw(); });
+      // Fold a category by tapping its heading; "Collapse all" / "Expand all" for every one shown.
+      const fa = $('#foldall');
+      const shownCats = [...app.querySelectorAll('.cat-sec')].map((x) => x.dataset.cat);
+      const syncAll = () => { const f = listFolded(); const allShut = shownCats.length && shownCats.every((c) => f.has(c)); fa.textContent = allShut ? 'Expand all' : 'Collapse all'; fa.hidden = shownCats.length < 2; return allShut; };
+      syncAll();
+      app.querySelectorAll('.cat-h').forEach((h) => (h.onclick = () => {
+        const c = h.closest('.cat-sec').dataset.cat; const f = listFolded();
+        if (f.has(c)) f.delete(c); else f.add(c);
+        setListFolded(f); draw();
       }));
-      if ($('#stores')) $('#stores').onclick = () => storeSheet(l, stores, draw);
+      fa.onclick = () => { const f = listFolded(); const open = syncAll(); shownCats.forEach((c) => (open ? f.delete(c) : f.add(c))); setListFolded(f); draw(); };
       $('#mancats').onclick = () => categorySheet(() => views.lists());
       renderPushBox($('#pushbox'));
     };
