@@ -1221,14 +1221,82 @@ function itemRow(i, sel) {
   const offers = sel.length ? i.offers.filter((o) => sel.includes(o.retailer)) : i.offers;
   const best = offers[0];
   if (!best) return '';
-  return `<div class="r item">
+  // Swipe the row left to show the remove button (bindSwipeRemove).
+  return `<div class="swipe" data-item="${esc(i.id)}" data-name="${esc(i.product.name)}"><button type="button" class="swipe-del" tabindex="-1" aria-label="Remove ${esc(i.product.name)}">${TRASH}</button><div class="r item">
     <a href="#/p/${encodeURIComponent(best.id)}" class="li-thumb" tabindex="-1" aria-hidden="true">${thumb(i.product.image ? i.product : best)}</a>
     <a href="#/p/${encodeURIComponent(best.id)}" class="n" style="text-decoration:none"><div>${esc(i.product.name)}</div>
       <div class="small"><span class="ret ${best.retailer}">${RET[best.retailer]}</span> ${best.special ? (best.promoType === 'half_price' ? '<span class="badge b-half">½ PRICE</span>' : '<span class="badge b-promo">Special</span>') : ''} <span class="muted">· ${MODE_LABEL[i.alertMode]}${i.alertMode === 'target' && i.target ? ` ${money(i.target)}` : ''}</span></div>
       ${new Set(i.offers.map((o) => o.retailer)).size > 1 ? `<span class="same-tag" data-same="${esc(i.id)}">Same product in ${new Set(i.offers.map((o) => o.retailer)).size - 1} other store${new Set(i.offers.map((o) => o.retailer)).size > 2 ? 's' : ''} ›</span>` : ''}</a>
     <div style="text-align:right"><div class="num" style="font-weight:800">${money(best.effective)}</div>${best.was ? `<div class="small muted num" style="text-decoration:line-through">${money(best.was)}</div>` : ''}</div>
     ${heart(i.product)}
-  </div>`;
+  </div></div>`;
+}
+const TRASH = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/></svg>';
+
+/**
+ * My List: swipe a product row left to show a red round remove button; tapping it asks first, then removes.
+ * Only a clearly sideways swipe counts (scrolling up and down is untouched). One row open at a time: touching
+ * anywhere else closes it, and tapping the open row only closes it.
+ */
+function bindSwipeRemove(root, onRemoved) {
+  const W = 58; // button (38px, same as the heart) + margins
+  let open = null, g = null, justSwiped = false;
+  const rowOf = (w) => w.querySelector('.r.item');
+  const setX = (w, x, anim) => { const r = rowOf(w); r.style.transition = anim ? 'transform .2s ease-out' : 'none'; r.style.transform = x ? `translateX(${x}px)` : ''; w.classList.toggle('open', x < 0); };
+  const close = (w = open) => { if (w) setX(w, 0, true); if (w === open) open = null; };
+  root.addEventListener('touchstart', (e) => {
+    const w = e.target.closest('.swipe');
+    if (open && open !== w) close();
+    if (!w || e.target.closest('.swipe-del') || e.touches.length !== 1) { g = null; return; }
+    const t = e.touches[0];
+    g = { w, x0: t.clientX, y0: t.clientY, base: w === open ? -W : 0, dir: null, x: 0 };
+  }, { passive: true });
+  root.addEventListener('touchmove', (e) => {
+    if (!g) return;
+    const t = e.touches[0], dx = t.clientX - g.x0, dy = t.clientY - g.y0;
+    if (!g.dir) {
+      if (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy) * 1.3) g.dir = 'x';
+      else if (Math.abs(dy) > 10) { g = null; return; }
+      else return;
+    }
+    e.preventDefault();
+    let x = g.base + dx;
+    if (x > 0) x = 0;
+    if (x < -W) x = -W - (-W - x) * 0.25; // a little give past the button, no further
+    g.x = x; setX(g.w, x, false);
+  }, { passive: false });
+  const end = () => {
+    if (!g) return;
+    if (g.dir === 'x') {
+      justSwiped = true; setTimeout(() => { justSwiped = false; }, 350);
+      if (g.x < -W / 2) { setX(g.w, -W, true); open = g.w; } else close(g.w);
+    }
+    g = null;
+  };
+  root.addEventListener('touchend', end);
+  root.addEventListener('touchcancel', end);
+  // A swipe is not a tap; a tap on the open row just closes it.
+  root.addEventListener('click', (e) => {
+    const w = e.target.closest('.swipe');
+    if (e.target.closest('.swipe-del')) {
+      e.preventDefault(); e.stopPropagation();
+      const name = w.dataset.name;
+      let removed = false;
+      sheet(`<div class="confirm"><b>Remove this item from My List?</b><span class="small muted">${esc(name)} · You'll stop getting alerts for it.</span>
+        <div class="row"><button class="btn light" id="no" style="flex:1">Keep it</button><button class="btn danger-solid" id="yes" style="flex:1">Remove</button></div><div class="err" id="e"></div></div>`, (s, closeSheet) => {
+        $('#no', s).onclick = closeSheet;
+        $('#yes', s).onclick = async () => {
+          try { await api(`/api/items/${encodeURIComponent(w.dataset.item)}`, { method: 'DELETE' }); removed = true; closeSheet(); toast('Removed from your list'); await onRemoved?.(); }
+          catch (x) { $('#e', s).textContent = x.message; }
+        };
+      }, () => { if (!removed) close(w); });
+      return;
+    }
+    if (justSwiped || (w && w === open)) { e.preventDefault(); e.stopPropagation(); if (!justSwiped) close(w); }
+  }, true);
+  // Touching outside the list also closes an open row.
+  const outside = (e) => { if (!root.isConnected) { document.removeEventListener('touchstart', outside, true); return; } if (open && !open.contains(e.target)) close(); };
+  document.addEventListener('touchstart', outside, { capture: true, passive: true });
 }
 
 const listStoresOf = (l) => STORES.filter((r) => l.items.some((i) => i.offers.some((o) => o.retailer === r)));
@@ -1332,6 +1400,7 @@ views.lists = async () => {
       fa.onclick = () => { const f = listFolded(); const open = syncAll(); shownCats.forEach((c) => (open ? f.delete(c) : f.add(c))); setListFolded(f); draw(); };
       $('#mancats').onclick = () => categorySheet(() => views.lists());
       renderPushBox($('#pushbox'));
+      bindSwipeRemove($('#listbody'), async () => { await loadSaved().catch(() => {}); views.lists(); });
     };
     draw();
   } catch (e) { if (here()) fail(e); }
