@@ -212,7 +212,7 @@ export const CATEGORY_LIST = ['Fruit & Veg', 'Meat & Seafood', 'Dairy, Eggs & Fr
 // Stage 6: general-merchandise departments, checked before the grocery words (a "Kitchen" department at
 // Kmart is homewares, not food). Only used for retailers that are not supermarkets.
 const GENERAL_DEPT = [
-  ['Electronics', /\b(tvs?|televisions?|computers?|laptops?|tablets?|phones?|mobile|audio|headphones?|speakers?|cameras?|gaming|video games?|consoles?|smart home|wearables?|electronics|tech|appliances?|printers?|monitors?|networking|music|movies)\b/],
+  ['Electronics', /\b(tvs?|televisions?|computers?|laptops?|(?<!dishwasher |dishwashing |dish |cleaning |laundry |toilet )tablets?|phones?|mobile|audio|headphones?|speakers?|cameras?|gaming|video games?|consoles?|smart home|wearables?|electronics|tech|appliances?|printers?|monitors?|networking|music|movies)\b/],
   ['Toys & Games', /\b(toys?|games?|lego|puzzles?|dolls?|board games?)\b/],
   ['Clothing & Shoes', /\b(clothing|clothes|apparel|womens|mens|kids clothing|shoes|footwear|sleepwear|underwear|socks|accessories|bags)\b/],
   ['Sports & Outdoors', /\b(sports?|fitness|camping|hiking|bikes?|cycling|swim|exercise)\b/],
@@ -254,14 +254,22 @@ const KEYWORDS = [
   ['Household', /\b(household|cleaning|laundry|dishwash\w*|kitchen|paper towels?|toilet|tissues?|bin bags|garbage|home|lifestyle|pest|air fresheners?|batteries|party)\b/],
 ];
 
+// 2 Dec: appliances and machines, read from the product name. Checked before the food words, so a
+// "Coffee Machine" or "Juicer" is never filed as a drink, and a "Vacuum" or "Air Fryer" not as Other.
+// Consumables for them (capsules, pods, descaler, filters, bags) are left to the usual rules.
+const APPLIANCE = /\b(coffee|espresso|cappuccino|latte|pod|capsule|bread|ice cream|soda|popcorn|pasta|waffle|sandwich|yoghurt|yogurt|sewing|washing) (machines?|makers?)\b|\b(espresso|coffee) grinders?\b|\bmilk frothers?\b|\b(kettles?|toasters?|air ?fryers?|blenders?|juicers?|microwaves?|food processors?|stand mixers?|hand mixers?|rice cookers?|slow cookers?|pressure cookers?|multi ?cookers?|sandwich press|vacuums?|vacuum cleaners?|robot vac\w*|stick vac\w*|air purifiers?|dehumidifiers?|humidifiers?|heaters?|air conditioners?|clothes dryers?|hair dryers?|dishwashers?|refrigerators?)\b/;
+const NOT_APPLIANCE = /\b(capsules?|pods?|beans|ground|descal\w*|cleaning tablets?|cleaner|filters?|bags?|refills?|tablets?|powder|liquid|rinse aid|salt|detergent|flask|insulated|bottle|tumbler|sealed|storage|containers?|jar|beauty blender|makeup|sponge)\b(?!.*\b(machine|maker)s?\b)/;
+export const isAppliance = (name) => { const t = normText(name); return APPLIANCE.test(t) && !NOT_APPLIANCE.test(t); };
+
 export function mapCategory(categoryPath, name = '', retailer = '') {
   const parts = categoryLevels(categoryPath).map((x) => normText(x)).filter(Boolean);
   const info = RETAILER_INFO[retailer];
   if (info && info.kind !== 'supermarket') {
     // Groceries sold by a general retailer (Costco, BIG W, Chemist Warehouse...) still use the grocery rules below.
     for (const t of [...parts, normText(name)]) for (const [cat, re] of GENERAL_DEPT) if (re.test(t)) return cat;
+    if (isAppliance(name)) return 'Electronics';
     if (!parts.length && info.fallbackCategory) return info.fallbackCategory;
-  }
+  } else if (isAppliance(name) && !(parts[0] && DEPT.some(([, re]) => re.test(parts[0])))) return 'Electronics';
   if (parts[0]) for (const [cat, re] of DEPT) if (re.test(parts[0])) return cat;
   // Mixed department: deepest level first, then the product name, then the top level.
   for (const t of [...parts.slice(1).reverse(), normText(name), parts[0] || '']) {

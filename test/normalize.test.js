@@ -69,3 +69,23 @@ test('"80 x 3 pack" is 240 items, "80 pack" is 80', async () => {
   assert.equal(parseSize('250mL x 4 pack').size_value, 1000);
   assert.equal(parseSize('10 x 375ml').size_value, 3750);
 });
+
+test('appliances are never filed as food or drinks (2 Dec: Costco coffee machine in Food & Drinks)', async () => {
+  const { mapCategory } = await import('../shared/normalize.js');
+  const { groupOf } = await import('../shared/home.js');
+  const cases = [
+    ['', 'Breville Barista Express Coffee Machine', 'costco', 'Electronics'],
+    ['', 'Nespresso Vertuo Coffee Pod Machine', 'costco', 'Electronics'],
+    ['', 'Dyson V15 Detect Cordless Vacuum', 'costco', 'Electronics'],
+    ['', 'Philips Air Fryer XXL', 'costco', 'Electronics'],
+    ['', 'Breville Juicer', 'costco', 'Electronics'],
+    ['Home & Lifestyle > Kitchen', 'Sunbeam Kettle 1.7L', 'woolworths', 'Electronics'],
+    ['', 'Nespresso Vertuo Coffee Pods 30 Pack', 'costco', 'Drinks'],
+    ['', 'Moccona Coffee Beans 1kg', 'costco', 'Drinks'],
+    ['', 'Kirkland Orange Juice 3L', 'costco', 'Drinks'],
+    ['', 'Finish Dishwasher Tablets 100 Pack', 'costco', 'Household'],
+    ['Drinks > Coffee', 'Lavazza Coffee Beans 1kg', 'woolworths', 'Drinks'],
+  ];
+  for (const [path, name, r, want] of cases) assert.equal(mapCategory(path, name, r), want, name);
+  assert.equal(groupOf(mapCategory('', 'Breville Barista Express Coffee Machine', 'costco')), 'Electronics');
+});

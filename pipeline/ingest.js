@@ -17,7 +17,7 @@ const keep = (c) => `${c} = COALESCE(excluded.${c}, retailer_product.${c})`;
 const CONFLICT = `ON CONFLICT(id) DO UPDATE SET
   name = excluded.name,
   ${['brand', 'size_text', 'size_value', 'size_unit', 'pack_count', 'uses_per_pack', 'gtin', 'category_path', 'image_url', 'product_url'].map(keep).join(',\n  ')},
-  category = excluded.category,
+  category = COALESCE((SELECT o.category FROM category_override o WHERE o.product_id = excluded.id), excluded.category),
   cat1 = excluded.cat1,
   cat2 = COALESCE(excluded.cat2, retailer_product.cat2),
   family_id = excluded.family_id,

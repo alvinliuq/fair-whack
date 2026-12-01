@@ -153,7 +153,8 @@ export async function planMatching(db) {
   for (let last = ''; ;) {
     const page = await db.all(
       `SELECT id, retailer, name, brand, size_value, size_unit, size_text, image_url, gtin, canonical_product_id, match_method,
-              family_id, comparable_group_id, category, category_path, cat1, cat2
+              family_id, comparable_group_id, category, category_path, cat1, cat2,
+              (SELECT o.category FROM category_override o WHERE o.product_id = retailer_product.id) AS cat_fixed
          FROM retailer_product WHERE id > ? ORDER BY id LIMIT 5000`, [last]);
     products.push(...page);
     if (page.length < 5000) break;
@@ -220,7 +221,7 @@ export async function runMatching(db, plan = null) {
   // Re-apply category rules (merged category + the store's own levels) where they changed.
   const recat = [];
   for (const p of products) {
-    const c = mapCategory(p.category_path, p.name, p.retailer);
+    const c = p.cat_fixed || mapCategory(p.category_path, p.name, p.retailer); // an admin's fix wins
     const { cat1, cat2 } = splitCategory(p.category_path);
     if (c !== p.category || cat1 !== p.cat1 || (cat2 || null) !== (p.cat2 || null)) recat.push({ id: p.id, category: c, cat1, cat2 });
   }

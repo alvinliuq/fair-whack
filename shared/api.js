@@ -521,7 +521,7 @@ route('GET', '/api/bargains/stores', async ({ env }) => json(await cached(env, c
 })));
 
 /** "Top 20 Choices By Aussie Families": most added to lists in the last week by people like you. */
-const TOP_VERSION = 3; // bump to drop cached Top 20 answers
+const TOP_VERSION = 4; // bump to drop cached Top 20 answers
 route('GET', '/api/top20', async ({ env, user }) => {
   const since = new Date(Date.now() - TOP.days * 86400000).toISOString();
   return json(await cached(env, cacheKey('top20', TOP_VERSION, user.id, new Date().toISOString().slice(0, 13)), async () => {
@@ -1092,6 +1092,31 @@ route('GET', '/api/product/:id', async ({ env, params, user, url }) => {
   return json({ product: pub(p), offers, sizes, similar, history, saved });
 });
 
+/** Admin: fix a product's category by hand (kept through every pipeline run). category null = back to automatic. */
+route('GET', '/api/admin/product/:id/category', async ({ env, params }) => {
+  const o = await env.DB.prepare('SELECT category FROM category_override WHERE product_id = ?').bind(params.id).first();
+  return json({ fixed: o?.category || null, categories: CATEGORY_LIST });
+}, { admin: true });
+route('PUT', '/api/admin/product/:id/category', async ({ env, params, request, user }) => {
+  const body = await request.json().catch(() => ({}));
+  const p = await env.DB.prepare('SELECT id, retailer, name, category_path FROM retailer_product WHERE id = ?').bind(params.id).first();
+  if (!p) throw new HttpError(404, 'Product not found');
+  let category;
+  if (body.category == null) {
+    await env.DB.prepare('DELETE FROM category_override WHERE product_id = ?').bind(p.id).run();
+    category = mapCategory(p.category_path, p.name, p.retailer);
+  } else {
+    if (!CATEGORY_LIST.includes(body.category)) throw new HttpError(400, 'Unknown category');
+    category = body.category;
+    await env.DB.prepare(`INSERT INTO category_override (product_id, category, set_by, set_at) VALUES (?, ?, ?, ?)
+        ON CONFLICT(product_id) DO UPDATE SET category = excluded.category, set_by = excluded.set_by, set_at = excluded.set_at`)
+      .bind(p.id, category, user.id, nowIso()).run();
+  }
+  await env.DB.prepare('UPDATE retailer_product SET category = ? WHERE id = ?').bind(category, p.id).run();
+  await clearCache(env); // Top 20, store pages and category counts show the fix at once
+  return json({ ok: true, category, fixed: body.category == null ? null : category });
+}, { admin: true });
+
 // ----- My List: one list per person, sorted into categories -----
 const ALERT_MODES = ['any', 'half', 'target', 'off'];
 async function ownList(env, user, listId) {
@@ -1596,7 +1621,8 @@ function manualUpsert(env, { retailer, name, brand, size_text, price_cents, was_
         cur_promo_text, cur_in_stock, cur_source, cur_captured_at, special_since, first_seen_at, last_seen_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET name = excluded.name, brand = excluded.brand, size_text = excluded.size_text, size_value = excluded.size_value,
-        size_unit = excluded.size_unit, gtin = COALESCE(excluded.gtin, retailer_product.gtin), category = excluded.category,
+        size_unit = excluded.size_unit, gtin = COALESCE(excluded.gtin, retailer_product.gtin),
+        category = COALESCE((SELECT o.category FROM category_override o WHERE o.product_id = excluded.id), excluded.category),
         product_url = COALESCE(excluded.product_url, retailer_product.product_url),
         cur_price_cents = excluded.cur_price_cents, cur_was_cents = excluded.cur_was_cents, cur_unit_cents = excluded.cur_unit_cents,
         cur_unit_basis = excluded.cur_unit_basis, cur_is_special = excluded.cur_is_special, cur_promo_type = excluded.cur_promo_type,

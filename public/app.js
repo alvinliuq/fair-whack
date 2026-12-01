@@ -1004,13 +1004,32 @@ views.product = async (q, id) => {
       <h2>Price history</h2><div class="card">${sparkline(d.history)}</div>
       <div id="pweb"></div>
       ${d.sizes.length ? `<h2>Other sizes</h2><div class="group">${d.sizes.map((o) => `<a class="offer" href="#/p/${encodeURIComponent(o.id)}"><div class="l"><span class="ret ${o.retailer}">${RET[o.retailer]}</span><span class="small">${esc(o.size || o.name)}</span></div><div class="p num">${money(o.effective)}</div><div></div><div class="u num">${esc(unitText(o))}</div></a>`).join('')}</div>` : ''}
-      ${d.similar.length ? `<h2>Similar items, by unit price</h2><div class="grid">${d.similar.slice(0, 6).map(tile).join('')}</div>` : ''}`;
+      ${d.similar.length ? `<h2>Similar items, by unit price</h2><div class="grid">${d.similar.slice(0, 6).map(tile).join('')}</div>` : ''}
+      ${state.me?.isAdmin ? '<div id="admincat"></div>' : ''}`;
+    if (state.me?.isAdmin) adminCategory(p, $('#admincat'));
     $('#watch').onclick = () => onHeart(p.id).catch((e) => toast(e.message));
     $('#share').onclick = async () => (await soc()).shareSheet(p).catch((e) => toast(e.message));
     markLowest();
     productWeb(p, $('#pweb'));
   } catch (e) { if (here()) fail(e); }
 };
+/** Admins only: the product's category (decides its Top 20 group and My List category), with a hand fix that pipeline runs keep. */
+async function adminCategory(p, el) {
+  let d;
+  try { d = await api(`/api/admin/product/${encodeURIComponent(p.id)}/category`); } catch { return; }
+  const draw = (cat, fixed) => {
+    el.innerHTML = `<h2>Category <span class="small muted">(admin)</span></h2><div class="card admin-cat">
+      <select id="acat" aria-label="Product category">${d.categories.map((c) => `<option${c === cat ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select>
+      <span class="small muted">${fixed ? 'Fixed by hand' : 'Automatic'}</span>${fixed ? '<button type="button" class="btn small light" id="aauto">Back to automatic</button>' : ''}</div>`;
+    const put = async (category) => {
+      try { const r = await api(`/api/admin/product/${encodeURIComponent(p.id)}/category`, { method: 'PUT', body: { category } }); p.category = r.category; draw(r.category, r.fixed); toast('Category saved'); }
+      catch (e) { toast(e.message); }
+    };
+    $('#acat', el).onchange = (e) => put(e.target.value);
+    const a = $('#aauto', el); if (a) a.onclick = () => put(null);
+  };
+  draw(d.fixed || p.category, d.fixed);
+}
 /** Show "Lowest" on the cheapest price on the product page (our stores and Google Shopping), when there are 2+ to compare. */
 function markLowest() {
   const els = [...app.querySelectorAll('[data-cents]')].filter((e) => e.dataset.cents !== '');
@@ -1323,7 +1342,7 @@ const HEART_KEY = '<span class="hkey"><span class="hk alert sm">' + HEART + BELL
 const PEN = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>';
 function categorySheet(onDone) {
   let changed = false;
-  sheet(`<h3>Categories</h3><p class="small muted" style="margin-top:-4px">Hold ≡ and drag to set the order on My List and Home.</p>
+  sheet(`<h3>Categories</h3><p class="small muted" style="margin-top:-4px">Hold ≡ for a moment, then drag to set the order on My List and Home.</p>
     <div class="card list-rows reorder cat-order" id="catrows"></div>
     <div class="newcat-row"><input id="newname" maxlength="30" placeholder="New category, e.g. Weekly shop" aria-label="New category name"><button type="button" class="btn small" id="newok">Add</button></div>
     <div class="err" id="e"></div><button class="btn block" id="ok">Done</button>`, (s, close) => {
@@ -1331,37 +1350,101 @@ function categorySheet(onDone) {
     const cats = () => state.listCats || [];
     const err = (x) => { $('#e', s).textContent = x ? x.message : ''; };
     const draw = () => {
-      box.innerHTML = cats().map((c, i) => `<div class="r ro-row" data-i="${i}"><span class="grip" aria-hidden="true">≡</span><span class="n"><b>${esc(c.name)}</b>${c.fixed ? '' : ' <span class="own-tag">Yours</span>'}</span>
+      box.innerHTML = cats().map((c, i) => `<div class="r ro-row" data-i="${i}"><span class="grip" aria-hidden="true"><span>≡</span></span><span class="n"><b>${esc(c.name)}</b>${c.fixed ? '' : ' <span class="own-tag">Yours</span>'}</span>
         ${c.fixed ? '' : `<button type="button" class="ic-btn" data-ren="${i}" aria-label="Rename ${esc(c.name)}">${PEN}</button><button type="button" class="ic-btn" data-del="${i}" aria-label="Remove ${esc(c.name)}">✕</button>`}</div>`).join('');
     };
     draw();
     const saveOrder = async () => {
       try { await api('/api/list-categories/order', { method: 'PUT', body: { keys: cats().map((c) => c.key) } }); changed = true; } catch (x) { err(x); }
     };
-    // Drag a row (not its buttons), touch and mouse.
-    let drag = null;
-    box.addEventListener('pointerdown', (e) => {
-      const row = e.target.closest('.ro-row');
-      if (!row || e.target.closest('button, input')) return;
-      e.preventDefault();
-      drag = { from: +row.dataset.i, row, y0: e.clientY, h: row.offsetHeight };
+    // Reorder: hold ≡ (about 0.2 s) and drag. Only ≡ starts a drag, so swiping anywhere else scrolls the sheet,
+    // and moving before the hold ends is a scroll too. While dragging: the row lifts, the others slide out of
+    // the way, a dashed purple slot shows where it will land, and the sheet scrolls near its top or bottom edge.
+    const panel = box.closest('.panel') || box;
+    const HOLD_MS = 200, SLOP = 8, EDGE = 70;
+    let drag = null, hold = null;
+    const rows = () => [...box.querySelectorAll('.ro-row')];
+    const slot = document.createElement('div'); slot.className = 'drop-slot';
+    const cancelHold = () => { if (hold) { clearTimeout(hold.t); hold = null; } };
+    const lift = (row, y) => {
+      const all = rows();
+      drag = { row, all, from: all.indexOf(row), to: all.indexOf(row), y0: y, y, s0: panel.scrollTop,
+        tops: all.map((r) => r.offsetTop), hs: all.map((r) => r.offsetHeight) };
+      drag.h = drag.hs[drag.from];
+      box.classList.add('sorting');
       row.classList.add('dragging');
-      row.setPointerCapture(e.pointerId);
-    });
-    box.addEventListener('pointermove', (e) => {
-      if (!drag) return;
-      const dy = e.clientY - drag.y0;
-      drag.row.style.transform = `translateY(${dy}px)`;
-      drag.to = Math.max(0, Math.min(cats().length - 1, drag.from + Math.round(dy / drag.h)));
-    });
-    const end = () => {
-      if (!drag) return;
-      const { from, to = from } = drag; drag = null;
-      if (from !== to) { const list = [...cats()]; const [x] = list.splice(from, 1); list.splice(to, 0, x); state.listCats = list; saveOrder(); }
-      draw();
+      slot.style.height = `${drag.h}px`; slot.style.top = `${drag.tops[drag.from]}px`;
+      box.appendChild(slot);
+      try { navigator.vibrate?.(12); } catch {}
+      tick();
     };
-    box.addEventListener('pointerup', end);
-    box.addEventListener('pointercancel', end);
+    const place = () => {
+      const d = drag; if (!d) return;
+      const dy = d.y - d.y0 + (panel.scrollTop - d.s0);
+      d.row.style.transform = `translateY(${dy}px) scale(1.03)`;
+      // Target: where the lifted row's middle is, against the other rows' resting middles.
+      const mid = d.tops[d.from] + dy + d.h / 2;
+      let to = d.from;
+      d.all.forEach((r, i) => { if (i === d.from) return; const m = d.tops[i] + d.hs[i] / 2; if (i > d.from && mid > m) to = Math.max(to, i); if (i < d.from && mid < m) to = Math.min(to, i); });
+      if (to !== d.to || !d.placed) {
+        d.to = to; d.placed = true;
+        d.all.forEach((r, i) => {
+          if (i === d.from) return;
+          const shift = d.from < to && i > d.from && i <= to ? -d.h : d.from > to && i >= to && i < d.from ? d.h : 0;
+          r.style.transform = shift ? `translateY(${shift}px)` : '';
+        });
+        const top = to > d.from ? d.tops[to] + d.hs[to] - d.h : d.tops[to];
+        slot.style.top = `${top}px`;
+        d.slotTop = top;
+      }
+    };
+    // Scroll the sheet while the finger is near its top or bottom edge.
+    const tick = () => {
+      if (!drag) return;
+      const r = panel.getBoundingClientRect();
+      const v = drag.y < r.top + EDGE ? -Math.ceil((r.top + EDGE - drag.y) / 6) : drag.y > r.bottom - EDGE ? Math.ceil((drag.y - (r.bottom - EDGE)) / 6) : 0;
+      if (v) { const before = panel.scrollTop; panel.scrollTop += v; if (panel.scrollTop !== before) place(); }
+      requestAnimationFrame(tick);
+    };
+    const drop = () => {
+      cancelHold();
+      const d = drag; if (!d) return;
+      drag = null;
+      // Settle into the slot, then save the new order.
+      d.row.style.transition = 'transform .16s ease-out';
+      d.row.style.transform = `translateY(${(d.slotTop ?? d.tops[d.from]) - d.tops[d.from]}px)`;
+      setTimeout(() => {
+        slot.remove(); box.classList.remove('sorting');
+        const { from, to } = d;
+        if (from !== to) { const list = [...cats()]; const [x] = list.splice(from, 1); list.splice(to, 0, x); state.listCats = list; saveOrder(); }
+        draw();
+      }, 170);
+    };
+    const press = (e, x, y, touch) => {
+      const grip = e.target.closest('.grip');
+      const row = grip && grip.closest('.ro-row');
+      if (!row || drag) return;
+      if (!touch) { e.preventDefault(); lift(row, y); return; } // mouse: drag at once
+      cancelHold();
+      hold = { x, y, t: setTimeout(() => { hold = null; lift(row, y); }, HOLD_MS) };
+    };
+    const moveTo = (x, y) => {
+      if (hold && (Math.abs(x - hold.x) > SLOP || Math.abs(y - hold.y) > SLOP)) cancelHold(); // moved too soon: a scroll
+      if (drag) { drag.y = y; place(); }
+    };
+    box.addEventListener('touchstart', (e) => { if (e.touches.length === 1) press(e, e.touches[0].clientX, e.touches[0].clientY, true); }, { passive: true });
+    box.addEventListener('touchmove', (e) => {
+      if (drag) e.preventDefault(); // dragging: the sheet must not scroll under the finger
+      moveTo(e.touches[0].clientX, e.touches[0].clientY);
+    }, { passive: false });
+    box.addEventListener('touchend', drop);
+    box.addEventListener('touchcancel', drop);
+    box.addEventListener('contextmenu', (e) => { if (e.target.closest('.grip')) e.preventDefault(); });
+    box.addEventListener('mousedown', (e) => { if (e.button === 0) press(e, e.clientX, e.clientY, false); });
+    const mm = (e) => { if (!box.isConnected) { document.removeEventListener('mousemove', mm); document.removeEventListener('mouseup', mu); return; } if (drag) moveTo(e.clientX, e.clientY); };
+    const mu = () => { if (drag) drop(); };
+    document.addEventListener('mousemove', mm);
+    document.addEventListener('mouseup', mu);
     box.addEventListener('click', (e) => {
       const ren = e.target.closest('[data-ren]'); const del = e.target.closest('[data-del]');
       if (!ren && !del) return;
