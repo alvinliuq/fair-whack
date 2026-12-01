@@ -1,7 +1,7 @@
 // Fair Whack API — Cloudflare Pages Function (single router).
 // Bindings: env.DB (D1), env.AI (Workers AI, photo search). Secrets: INVITE_CODE, ADMIN_CODE, SESSION_SECRET, VAPID_PUBLIC_KEY, DESIGN_CODE (optional), SERPAPI_KEY (Google Shopping comparison, optional),
 // SERVO_SAVER_CONSUMER_ID (Servo Saver fuel prices, optional; set in the Cloudflare dashboard).
-import { TOP, TOP_GROUPS, groupOf, profileVector, similarity, rankTop } from './home.js';
+import { TOP, TOP_GROUPS, groupOf, profileVector, similarity, rankTop, LIST_CATS, listCatOf } from './home.js';
 import { matchHint } from './match-hint.js';
 import {
   parseSize, unitPriceCents, unitBasisFor, parseUses, familyKey, comparableGroup, mapCategory,
@@ -1058,7 +1058,9 @@ route('DELETE', '/api/search/history', async ({ env, user, url }) => {
 
 /** Which products are on the tester's lists (for the heart buttons). */
 route('GET', '/api/saved', async ({ env, user }) => {
-  const rows = (await env.DB.prepare('SELECT li.id, li.product_id, li.alert_mode, li.target_cents, l.id AS list_id, l.name AS list_name FROM list_items li JOIN lists l ON l.id = li.list_id WHERE l.user_id = ?').bind(user.id).all()).results;
+  const rows = (await env.DB.prepare(`SELECT li.id, li.product_id, li.alert_mode, li.target_cents, li.category AS picked, p.category AS pcat, l.id AS list_id, l.name AS list_name
+      FROM list_items li JOIN lists l ON l.id = li.list_id LEFT JOIN retailer_product p ON p.id = li.product_id WHERE l.user_id = ?`).bind(user.id).all()).results
+    .map(({ picked, pcat, ...r }) => ({ ...r, category: listCatOf(picked, pcat) }));
   // The same product at other stores (matched) counts as on your list too, unless you said it isn't the same.
   const tw = (await env.DB.prepare(`SELECT li.id AS item_id, li.product_id, p2.id AS twin FROM list_items li JOIN lists l ON l.id = li.list_id
       JOIN retailer_product p ON p.id = li.product_id
@@ -1066,7 +1068,7 @@ route('GET', '/api/saved', async ({ env, user }) => {
       WHERE l.user_id = ? AND p.canonical_product_id IS NOT NULL`).bind(user.id).all()).results;
   const hidden = tw.length ? await hiddenPairs(env, user.id) : new Set();
   const twins = tw.filter((t) => !hidden.has(`${t.product_id}|${t.twin}`)).map((t) => ({ product_id: t.twin, item_id: t.item_id }));
-  return json({ saved: rows, twins });
+  return json({ saved: rows, twins, categories: await listCategories(env, user.id), groups: TOP_GROUPS });
 });
 
 route('GET', '/api/product/:id', async ({ env, params, user, url }) => {
@@ -1085,11 +1087,13 @@ route('GET', '/api/product/:id', async ({ env, params, user, url }) => {
     : [];
   const since = new Date(Date.now() - 84 * 86400000).toISOString();
   const history = (await env.DB.prepare(`SELECT product_id, price_cents, is_special, captured_at FROM price_snapshot WHERE product_id IN (SELECT id FROM retailer_product WHERE (id = ? OR canonical_product_id = ?) AND ${ACT}) AND captured_at >= ? ORDER BY captured_at`).bind(p.id, canon, since).all()).results;
-  const saved = (await env.DB.prepare(`SELECT li.id, li.alert_mode, li.target_cents, l.id AS list_id, l.name AS list_name FROM list_items li JOIN lists l ON l.id = li.list_id WHERE l.user_id = ? AND li.product_id = ?`).bind(user.id, p.id).all()).results;
+  const saved = (await env.DB.prepare(`SELECT li.id, li.alert_mode, li.target_cents, li.category AS picked, l.id AS list_id, l.name AS list_name FROM list_items li JOIN lists l ON l.id = li.list_id WHERE l.user_id = ? AND li.product_id = ?`).bind(user.id, p.id).all()).results
+    .map(({ picked, ...r }) => ({ ...r, category: listCatOf(picked, p.category) }));
   return json({ product: pub(p), offers, sizes, similar, history, saved });
 });
 
-// ----- lists -----
+// ----- My List: one list per person, sorted into categories -----
+const ALERT_MODES = ['any', 'half', 'target', 'off'];
 async function ownList(env, user, listId) {
   const l = await env.DB.prepare('SELECT * FROM lists WHERE id = ? AND user_id = ?').bind(listId, user.id).first();
   if (!l) throw new HttpError(404, 'List not found');
@@ -1100,19 +1104,35 @@ async function ownItem(env, user, itemId) {
   if (!it) throw new HttpError(404, 'Item not found');
   return it;
 }
-const ALERT_MODES = ['any', 'half', 'target', 'off'];
+/** The person's one list, made on first use. */
+async function myListId(env, userId) {
+  const l = await env.DB.prepare('SELECT id FROM lists WHERE user_id = ? ORDER BY COALESCE(sort_order, 1000000), created_at, id LIMIT 1').bind(userId).first();
+  if (l) return l.id;
+  const id = uid();
+  await env.DB.prepare('INSERT INTO lists (id, user_id, name, retailer, created_at, sort_order) VALUES (?, ?, ?, NULL, ?, 1)').bind(id, userId, 'My List', nowIso()).run();
+  return id;
+}
+/** Fixed categories, then the person's own (oldest first). */
+async function listCategories(env, userId) {
+  const own = (await env.DB.prepare('SELECT id, name FROM list_categories WHERE user_id = ? ORDER BY COALESCE(sort_order, 1000000), created_at').bind(userId).all()).results;
+  return [...LIST_CATS.map((name) => ({ name, fixed: true })), ...own.map((c) => ({ id: c.id, name: c.name }))];
+}
+/** A category sent by the app: a fixed one or one of the person's own; anything else = worked out from the product. */
+async function cleanCategory(env, userId, raw) {
+  const name = String(raw || '').trim();
+  if (!name) return null;
+  if (LIST_CATS.includes(name)) return name;
+  const own = await env.DB.prepare('SELECT name FROM list_categories WHERE user_id = ? AND name = ?').bind(userId, name).first();
+  if (!own) throw new HttpError(400, 'Choose a category');
+  return own.name;
+}
 
 route('GET', '/api/lists', async ({ env, user }) => {
-  let lists = (await env.DB.prepare('SELECT id, name, retailer, created_at FROM lists WHERE user_id = ? ORDER BY COALESCE(sort_order, 1000000), created_at').bind(user.id).all()).results;
-  if (!lists.length) {
-    const id = uid();
-    await env.DB.prepare('INSERT INTO lists (id, user_id, name, retailer, created_at, sort_order) VALUES (?, ?, ?, NULL, ?, 1)').bind(id, user.id, 'My list', nowIso()).run();
-    lists = [{ id, name: 'My list', retailer: null }];
-  }
-  const items = (await env.DB.prepare(`SELECT li.id AS item_id, li.list_id, li.alert_mode, li.target_cents, ${COLS.split(',').map((c) => 'p.' + c.trim()).join(', ')}
+  const listId = await myListId(env, user.id);
+  const items = (await env.DB.prepare(`SELECT li.id AS item_id, li.list_id, li.alert_mode, li.target_cents, li.category AS picked, ${COLS.split(',').map((c) => 'p.' + c.trim()).join(', ')}
       FROM list_items li JOIN lists l ON l.id = li.list_id JOIN retailer_product p ON p.id = li.product_id
       WHERE l.user_id = ? ORDER BY li.created_at DESC`).bind(user.id).all()).results;
-  // Best current offer for each item across matched products (respecting list retailer).
+  // Best current offer for each item across matched products.
   const canons = [...new Set(items.map((i) => i.canonical_product_id).filter(Boolean))];
   const twins = new Map();
   for (let i = 0; i < canons.length; i += 80) {
@@ -1124,72 +1144,42 @@ route('GET', '/api/lists', async ({ env, user }) => {
     }
   }
   const hidden = await hiddenPairs(env, user.id);
-  const byList = new Map(lists.map((l) => [l.id, { ...l, items: [] }]));
+  const list = { id: listId, name: 'My List', retailer: null, items: [] };
   for (const it of items) {
-    const list = byList.get(it.list_id);
     const product = pub(it);
-    let offers = (twins.get(it.canonical_product_id) || [product]).filter((o) => (!list.retailer || o.retailer === list.retailer) && !hidden.has(`${it.id}|${o.id}`));
+    let offers = (twins.get(it.canonical_product_id) || [product]).filter((o) => !hidden.has(`${it.id}|${o.id}`));
     if (!offers.length) offers = [product];
     offers.sort(sortOffers);
-    list.items.push({ id: it.item_id, alertMode: it.alert_mode, target: it.target_cents, product, best: offers[0], offers });
+    list.items.push({ id: it.item_id, alertMode: it.alert_mode, target: it.target_cents, category: listCatOf(it.picked, it.category), product, best: offers[0], offers });
   }
-  return json({ lists: [...byList.values()] });
+  return json({ lists: [list], categories: await listCategories(env, user.id) });
 });
 
-route('POST', '/api/lists', async ({ env, user, request }) => {
-  const { name } = await body(request);
-  const n = String(name || '').trim().slice(0, 60) || 'New list';
-  const id = uid();
-  // New lists go to the bottom. Stores are no longer set per list (stage 7: store buttons filter instead).
-  const last = await env.DB.prepare('SELECT COALESCE(MAX(sort_order), 0) AS m, COUNT(*) AS c FROM lists WHERE user_id = ?').bind(user.id).first();
-  await env.DB.prepare('INSERT INTO lists (id, user_id, name, retailer, created_at, sort_order) VALUES (?, ?, ?, NULL, ?, ?)').bind(id, user.id, n, nowIso(), Math.max(last.m, last.c) + 1).run();
-  return json({ id, name: n, retailer: null });
-});
-
-/** Put lists in order: ids in the order wanted. */
-route('PUT', '/api/lists/order', async ({ env, user, request }) => {
-  const ids = (await body(request)).ids;
-  if (!Array.isArray(ids)) throw new HttpError(400, 'ids required');
-  const mine = new Set((await env.DB.prepare('SELECT id FROM lists WHERE user_id = ?').bind(user.id).all()).results.map((r) => r.id));
-  const stmts = ids.filter((id) => mine.has(id)).map((id, i) => env.DB.prepare('UPDATE lists SET sort_order = ? WHERE id = ?').bind(i + 1, id));
-  if (stmts.length) await env.DB.batch(stmts);
-  return json({ ok: true });
-});
-
-route('PATCH', '/api/lists/:id', async ({ env, user, request, params }) => {
-  await ownList(env, user, params.id);
-  const { name } = await body(request);
-  if (name !== undefined) await env.DB.prepare('UPDATE lists SET name = ? WHERE id = ?').bind(String(name).trim().slice(0, 60) || 'List', params.id).run();
-  return json({ ok: true });
-});
-
-route('DELETE', '/api/lists/:id', async ({ env, user, params }) => {
-  await ownList(env, user, params.id);
-  await env.DB.batch([
-    env.DB.prepare('DELETE FROM list_items WHERE list_id = ?').bind(params.id),
-    env.DB.prepare('DELETE FROM lists WHERE id = ?').bind(params.id),
-  ]);
-  return json({ ok: true });
-});
-
-route('POST', '/api/lists/:id/items', async ({ env, user, request, params }) => {
-  await ownList(env, user, params.id);
-  const { product_id, alert_mode = 'any', target_cents = null } = await body(request);
+async function addItem(env, user, listId, b) {
+  const { product_id, alert_mode = 'any', target_cents = null } = b;
   const p = await env.DB.prepare('SELECT id FROM retailer_product WHERE id = ?').bind(product_id).first();
   if (!p) throw new HttpError(404, 'Product not found');
   const mode = ALERT_MODES.includes(alert_mode) ? alert_mode : 'any';
-  const id = uid();
-  await env.DB.prepare(`INSERT INTO list_items (id, list_id, product_id, alert_mode, target_cents, created_at) VALUES (?, ?, ?, ?, ?, ?)
-      ON CONFLICT(list_id, product_id) DO UPDATE SET alert_mode = excluded.alert_mode, target_cents = excluded.target_cents`)
-    .bind(id, params.id, product_id, mode, Number.isFinite(target_cents) ? Math.round(target_cents) : null, nowIso()).run();
+  const category = await cleanCategory(env, user.id, b.category);
+  await env.DB.prepare(`INSERT INTO list_items (id, list_id, product_id, alert_mode, target_cents, created_at, category) VALUES (?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(list_id, product_id) DO UPDATE SET alert_mode = excluded.alert_mode, target_cents = excluded.target_cents, category = COALESCE(excluded.category, list_items.category)`)
+    .bind(uid(), listId, product_id, mode, Number.isFinite(target_cents) ? Math.round(target_cents) : null, nowIso(), category).run();
   return json({ ok: true });
+}
+route('POST', '/api/my-list/items', async ({ env, user, request }) => addItem(env, user, await myListId(env, user.id), await body(request)));
+// Older app versions still send the list id; it is always the person's one list now.
+route('POST', '/api/lists/:id/items', async ({ env, user, request, params }) => {
+  await ownList(env, user, params.id);
+  return addItem(env, user, params.id, await body(request));
 });
 
 route('PATCH', '/api/items/:id', async ({ env, user, request, params }) => {
   await ownItem(env, user, params.id);
-  const { alert_mode, target_cents } = await body(request);
+  const b = await body(request);
+  const { alert_mode, target_cents } = b;
   if (alert_mode !== undefined && ALERT_MODES.includes(alert_mode)) await env.DB.prepare('UPDATE list_items SET alert_mode = ? WHERE id = ?').bind(alert_mode, params.id).run();
   if (target_cents !== undefined) await env.DB.prepare('UPDATE list_items SET target_cents = ? WHERE id = ?').bind(Number.isFinite(target_cents) ? Math.round(target_cents) : null, params.id).run();
+  if (b.category !== undefined) await env.DB.prepare('UPDATE list_items SET category = ? WHERE id = ?').bind(await cleanCategory(env, user.id, b.category), params.id).run();
   return json({ ok: true });
 });
 
@@ -1199,11 +1189,56 @@ route('DELETE', '/api/items/:id', async ({ env, user, params }) => {
   return json({ ok: true });
 });
 
+// ----- the person's own categories -----
+const catName = (raw) => {
+  const n = String(raw || '').replace(/\s+/g, ' ').trim().slice(0, 30);
+  if (!n) throw new HttpError(400, 'Enter a name');
+  if (LIST_CATS.some((c) => c.toLowerCase() === n.toLowerCase()) || n.toLowerCase() === 'all products') throw new HttpError(400, `“${n}” is already a category`);
+  return n;
+};
+async function ownCategory(env, user, id) {
+  const c = await env.DB.prepare('SELECT * FROM list_categories WHERE id = ? AND user_id = ?').bind(id, user.id).first();
+  if (!c) throw new HttpError(404, 'Category not found');
+  return c;
+}
+async function nameTaken(env, userId, name, exceptId = '') {
+  return !!(await env.DB.prepare('SELECT 1 FROM list_categories WHERE user_id = ? AND lower(name) = lower(?) AND id != ?').bind(userId, name, exceptId).first());
+}
+route('POST', '/api/list-categories', async ({ env, user, request }) => {
+  const name = catName((await body(request)).name);
+  if (await nameTaken(env, user.id, name)) throw new HttpError(400, `“${name}” is already a category`);
+  const n = await env.DB.prepare('SELECT COUNT(*) AS c FROM list_categories WHERE user_id = ?').bind(user.id).first();
+  if (n.c >= 20) throw new HttpError(400, 'You can have up to 20 of your own categories');
+  const id = uid();
+  await env.DB.prepare('INSERT INTO list_categories (id, user_id, name, sort_order, created_at) VALUES (?, ?, ?, ?, ?)').bind(id, user.id, name, n.c + 1, nowIso()).run();
+  return json({ id, name });
+});
+// Renaming moves its items with it.
+route('PATCH', '/api/list-categories/:id', async ({ env, user, request, params }) => {
+  const c = await ownCategory(env, user, params.id);
+  const name = catName((await body(request)).name);
+  if (await nameTaken(env, user.id, name, c.id)) throw new HttpError(400, `“${name}” is already a category`);
+  await env.DB.batch([
+    env.DB.prepare('UPDATE list_categories SET name = ? WHERE id = ?').bind(name, c.id),
+    env.DB.prepare('UPDATE list_items SET category = ? WHERE category = ? AND list_id IN (SELECT id FROM lists WHERE user_id = ?)').bind(name, c.name, user.id),
+  ]);
+  return json({ ok: true });
+});
+// Removing one keeps its items; they go back to the category of their product.
+route('DELETE', '/api/list-categories/:id', async ({ env, user, params }) => {
+  const c = await ownCategory(env, user, params.id);
+  await env.DB.batch([
+    env.DB.prepare('UPDATE list_items SET category = NULL WHERE category = ? AND list_id IN (SELECT id FROM lists WHERE user_id = ?)').bind(c.name, user.id),
+    env.DB.prepare('DELETE FROM list_categories WHERE id = ?').bind(c.id),
+  ]);
+  return json({ ok: true });
+});
+
 route('GET', '/api/digest', async ({ env, user }) => {
   // List items first, then only the products they point at (and their matched twins).
   // Joining straight onto "every current special" re-read all specials for every list item.
   const items = (await env.DB.prepare(`
-    SELECT li.id AS item_id, li.list_id, li.alert_mode, li.target_cents, li.product_id, l.retailer AS list_retailer, p.canonical_product_id AS canon
+    SELECT li.id AS item_id, li.list_id, li.alert_mode, li.target_cents, li.product_id, li.category AS picked, p.category AS pcat, l.retailer AS list_retailer, p.canonical_product_id AS canon
       FROM list_items li JOIN lists l ON l.id = li.list_id
       JOIN retailer_product p ON p.id = li.product_id
      WHERE l.user_id = ?`).bind(user.id).all()).results;
@@ -1222,7 +1257,7 @@ route('GET', '/api/digest', async ({ env, user }) => {
     for (const r of onSpecial) {
       if (r.id !== it.product_id && !(it.canon && r.canonical_product_id === it.canon)) continue;
       if (it.list_retailer && it.list_retailer !== r.retailer) continue;
-      const o = { ...pub(r), alertMode: it.alert_mode, target: it.target_cents, itemId: it.item_id, listId: it.list_id };
+      const o = { ...pub(r), alertMode: it.alert_mode, target: it.target_cents, itemId: it.item_id, listId: it.list_id, listCat: listCatOf(it.picked, it.pcat) };
       const prev = best.get(it.item_id);
       if (!prev || o.effective < prev.effective) best.set(it.item_id, o);
       const k = `${it.item_id}|${r.retailer}`;
@@ -1234,7 +1269,7 @@ route('GET', '/api/digest', async ({ env, user }) => {
       AND COALESCE(discount_flag,'') != 'inflated' AND cur_was_cents > 0 ORDER BY (cur_was_cents - cur_price_cents) DESC LIMIT 12`).bind(cut).all()).results.map(pub));
   const bySaving = (a, b) => (b.saving || 0) - (a.saving || 0);
   const lists = (await env.DB.prepare('SELECT id, name FROM lists WHERE user_id = ? ORDER BY COALESCE(sort_order, 1000000), created_at').bind(user.id).all()).results;
-  return json({ lists, fromYourList: [...best.values()].sort(bySaving), byStore: [...byStore.values()].sort(bySaving), topHalfPrice: top });
+  return json({ lists, categories: await listCategories(env, user.id), fromYourList: [...best.values()].sort(bySaving), byStore: [...byStore.values()].sort(bySaving), topHalfPrice: top });
 });
 
 // ----- push -----
@@ -1267,7 +1302,7 @@ async function hiddenPairs(env, userId) {
   return set;
 }
 async function ownItemWithList(env, user, itemId) {
-  const it = await env.DB.prepare(`SELECT li.id, li.alert_mode, li.target_cents, l.id AS list_id, l.name AS list_name, li.product_id
+  const it = await env.DB.prepare(`SELECT li.id, li.alert_mode, li.target_cents, li.category AS picked, l.id AS list_id, l.name AS list_name, li.product_id
       FROM list_items li JOIN lists l ON l.id = li.list_id WHERE li.id = ? AND l.user_id = ?`).bind(itemId, user.id).first();
   if (!it) throw new HttpError(404, 'Not found');
   return it;
@@ -1284,7 +1319,7 @@ route('GET', '/api/items/:id/same', async ({ env, user, params }) => {
   const offers = all.filter((o) => o.id === p.id || !hidden.has(`${p.id}|${o.id}`)).sort(sortOffers);
   // Products this tester said are different but are still matched (Admin hasn't split them): can be put back.
   const hiddenOffers = all.filter((o) => o.id !== p.id && hidden.has(`${p.id}|${o.id}`)).sort(sortOffers);
-  return json({ item: { id: it.id, listId: it.list_id, listName: it.list_name, alertMode: it.alert_mode, target: it.target_cents }, product: pub(p), offers, hidden: hiddenOffers });
+  return json({ item: { id: it.id, listId: it.list_id, listName: it.list_name, category: listCatOf(it.picked, p.category), alertMode: it.alert_mode, target: it.target_cents }, product: pub(p), offers, hidden: hiddenOffers });
 });
 /** Undo "Not the same": show it again, and withdraw the report if Admin hasn't decided yet. */
 route('DELETE', '/api/items/:id/not-same/:other', async ({ env, user, params }) => {
@@ -1618,6 +1653,7 @@ route('POST', '/api/admin/users', async ({ env, user, request }) => {
     await db.batch([
       db.prepare('DELETE FROM list_items WHERE list_id IN (SELECT id FROM lists WHERE user_id = ?)').bind(src.id),
       db.prepare('DELETE FROM lists WHERE user_id = ?').bind(src.id),
+      db.prepare('DELETE FROM list_categories WHERE user_id = ?').bind(src.id),
       db.prepare('DELETE FROM push_subs WHERE user_id = ?').bind(src.id),
       db.prepare('DELETE FROM push_log WHERE user_id = ?').bind(src.id),
       db.prepare('DELETE FROM search_history WHERE user_id = ?').bind(src.id),
@@ -1638,19 +1674,17 @@ route('POST', '/api/admin/users', async ({ env, user, request }) => {
   const dst = await db.prepare('SELECT * FROM users WHERE id = ?').bind(String(into || '')).first();
   if (!dst) throw new HttpError(404, 'Choose the tester to merge into');
   if (dst.id === src.id) throw new HttpError(400, 'Choose two different testers');
-  const lists = (await db.prepare('SELECT id, user_id, name, retailer FROM lists WHERE user_id IN (?, ?) ORDER BY created_at').bind(src.id, dst.id).all()).results;
-  const same = (a, b) => a.name.trim().toLowerCase() === b.name.trim().toLowerCase() && (a.retailer || '') === (b.retailer || '');
-  const stmts = [];
-  for (const l of lists.filter((x) => x.user_id === src.id)) {
-    const twin = lists.find((x) => x.user_id === dst.id && same(x, l));
-    if (!twin) { stmts.push(db.prepare('UPDATE lists SET user_id = ? WHERE id = ?').bind(dst.id, l.id)); continue; }
-    // Same list on both accounts: move the items across; an item on both keeps the target's alert settings.
-    stmts.push(
-      db.prepare('UPDATE OR IGNORE list_items SET list_id = ? WHERE list_id = ?').bind(twin.id, l.id),
-      db.prepare('DELETE FROM list_items WHERE list_id = ?').bind(l.id),
-      db.prepare('DELETE FROM lists WHERE id = ?').bind(l.id),
-    );
-  }
+  // One list each: everything on the merged-away name's list moves onto the target's list (an item on both keeps
+  // the target's settings); their own categories come too (one with the same name is shared).
+  const dstList = await myListId(env, dst.id);
+  const stmts = [
+    db.prepare('UPDATE OR IGNORE list_items SET list_id = ? WHERE list_id IN (SELECT id FROM lists WHERE user_id = ?)').bind(dstList, src.id),
+    db.prepare('DELETE FROM list_items WHERE list_id IN (SELECT id FROM lists WHERE user_id = ?)').bind(src.id),
+    db.prepare('DELETE FROM lists WHERE user_id = ?').bind(src.id),
+    db.prepare(`UPDATE list_categories SET user_id = ?, sort_order = 1000 + COALESCE(sort_order, 0) WHERE user_id = ?
+        AND lower(name) NOT IN (SELECT lower(name) FROM list_categories WHERE user_id = ?)`).bind(dst.id, src.id, dst.id),
+    db.prepare('DELETE FROM list_categories WHERE user_id = ?').bind(src.id),
+  ];
   stmts.push(
     db.prepare('UPDATE push_subs SET user_id = ? WHERE user_id = ?').bind(dst.id, src.id),
     db.prepare('UPDATE OR IGNORE push_log SET user_id = ? WHERE user_id = ?').bind(dst.id, src.id),

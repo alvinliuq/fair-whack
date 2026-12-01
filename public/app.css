@@ -1014,3 +1014,27 @@ body.sov-open { overflow: hidden; }
 .ss-row .tag { font-size: 11px; font-weight: 700; color: var(--ink-3); background: var(--mist); border-radius: 6px; padding: 2px 6px; }
 .ss-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ss-row.pressed { background: #E4DBFF; box-shadow: 0 3px 12px rgba(91, 43, 224, .28); }
+
+/* ---------- My List: one list, sorted into categories ---------- */
+.cat-toggles .toggle { --c: var(--grape); }
+.toggle .n { font-weight: 600; font-size: 12px; opacity: .65; margin-left: 1px; }
+.toggle[aria-pressed="true"] .n { opacity: .85; }
+.list-filters { display: flex; flex-direction: column; align-items: flex-start; gap: 0; margin-bottom: 4px; }
+.list-filters .cat-toggles { align-self: stretch; margin-bottom: 8px; }
+.list-filters .store-btn { margin-bottom: 4px; }
+.cat-sec { margin-top: 14px; }
+.cat-h { display: flex; align-items: center; gap: 7px; font-size: 14.5px; font-weight: 800; margin: 0 2px 7px; color: var(--ink); }
+.cat-h span { font-size: 11.5px; font-weight: 700; color: var(--grape-d); background: var(--lilac-soft); border-radius: 999px; padding: 2px 8px; }
+.cat-sec .card { padding: 2px 14px; }
+.cat-pick { margin: 0 0 12px; }
+.cat-pick .chip, .fixed-cats .chip { cursor: pointer; }
+.fixed-cats .chip { cursor: default; background: var(--mist); }
+.chip.add { border-style: dashed; color: var(--grape-d); background: #fff; }
+.newcat-row { display: flex; gap: 8px; align-items: center; margin: 4px 0 8px; }
+.newcat-row input, .cat-rows .ren-in { flex: 1; min-width: 0; border: 1.5px solid var(--line); background: #fff; border-radius: 11px; padding: 9px 11px; outline: none; }
+.newcat-row input:focus, .cat-rows .ren-in:focus { border-color: var(--grape); }
+.cat-lbl { font-size: 12px; font-weight: 800; letter-spacing: .04em; text-transform: uppercase; color: var(--ink-3); margin: 6px 0 6px; }
+.cat-rows { padding: 2px 14px; margin-bottom: 12px; }
+.cat-rows .r { gap: 8px; }
+.cat-rows .r .btn { flex: none; }
+.newcat-row[hidden] { display: none; }

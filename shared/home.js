@@ -13,6 +13,11 @@ export const TOP_GROUPS = [
 ];
 export const groupOf = (category) => TOP_GROUPS.find(([, cats]) => cats.includes(category))?.[0] || null;
 
+/** My List categories: the 8 Top 20 groups + Other (fixed), then each person's own. */
+export const LIST_CATS = [...TOP_GROUPS.map(([g]) => g), 'Other'];
+/** An item's category: the one picked for it, else its product's Top 20 group, else Other. */
+export const listCatOf = (picked, productCategory) => picked || groupOf(productCategory) || 'Other';
+
 export const TOP = { similarity: 0.8, minSimilarUsers: 5, minUsersPerProduct: 2, days: 7, size: 20 };
 
 const AGES = ['18-24', '25-34', '35-44', '45-54', '55-64', '65+'];

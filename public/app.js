@@ -26,7 +26,7 @@ const STORE_LOGOS = Object.fromEntries(['woolworths', 'coles', 'aldi', 'jbhifi',
   'thegoodguys', 'target', 'officeworks', 'ebgames', 'peto', 'decathlon', 'harveynorman', 'petstock', 'petcircle'].map((r) => [r, `/icons/stores/${r}.png?v=2`]));
 const storeLogo = (r, cls = '') => `<span class="slogo ${r} ${cls} ${STORE_LOGOS[r] ? 'has-img' : ''}" aria-hidden="true">${STORE_LOGOS[r] ? `<img src="${STORE_LOGOS[r]}" alt="" width="88" height="88" decoding="async">` : `<b>${(RET[r] || '?')[0]}</b>`}</span>`;
 const MARK = '<svg class="mark" viewBox="34 57 100 102" aria-hidden="true"><polygon points="76,59 89,79 111,66 108,91 132,101 113,115 124,138 99,134 88,157 76,136 52,145 58,119 36,106 58,92 52,68" fill="#C8F169"/><path d="M84 82v37M69 106l15 16 15-16" fill="none" stroke="#5B2BE0" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg>';
-const state = { me: null, profile: null, needsProfile: false, meta: null, vapid: null, saved: new Map(), products: new Map(), listOpen: {} };
+const state = { me: null, profile: null, needsProfile: false, meta: null, vapid: null, saved: new Map(), products: new Map(), listCatSel: [], homeCatSel: [] };
 
 // ---------- utils ----------
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -108,7 +108,8 @@ function refreshHearts() {
   if (w) { const on = !!savedFor(w.dataset.pid); w.textContent = on ? '♥ On your list' : '♡ Add to my list'; w.classList.toggle('ghost', on); }
 }
 async function loadSaved() {
-  const { saved, twins = [] } = await api('/api/saved');
+  const { saved, twins = [], categories = [], groups = [] } = await api('/api/saved');
+  state.listCats = categories; state.catGroups = groups;
   state.saved = new Map(saved.map((s) => [s.product_id, s]));
   const byItem = new Map(saved.map((s) => [s.id, s]));
   state.savedTwins = new Map(twins.filter((t) => !state.saved.has(t.product_id) && byItem.has(t.item_id)).map((t) => [t.product_id, byItem.get(t.item_id)]));
@@ -117,9 +118,10 @@ async function loadSaved() {
 async function onHeart(id) {
   const p = state.products.get(id) || { id, name: 'this product' };
   const saved = savedFor(id);
-  if (saved) return editItemSheet(saved, p, async () => { await loadSaved(); if (location.hash.startsWith('#/lists')) views.lists(); });
-  const { lists } = await api('/api/lists');
-  addToListSheet(p, lists, async () => { await loadSaved(); });
+  const refresh = async () => { await loadSaved(); if (location.hash.startsWith('#/lists')) views.lists(); };
+  if (saved) return editItemSheet(saved, p, refresh);
+  if (!state.listCats?.length) await loadSaved();
+  addToListSheet(p, refresh);
 }
 document.addEventListener('click', (e) => {
   const b = e.target.closest('[data-heart]');
@@ -275,10 +277,16 @@ async function markHomeLowest(el, pool) {
   });
 }
 function renderMine(el, d) {
-  const lists = d.lists || [];
   const pick = homePick();
-  const listId = lists.some((l) => l.id === pick.list) ? pick.list : lists[0]?.id;
-  const inList = (d.byStore || []).filter((o) => o.listId === listId);
+  // Categories: "All products" each time the app opens (kept in memory only), then any mix.
+  const all = d.byStore || [];
+  const catNames = [...(d.categories || []).map((c) => c.name), ...new Set(all.map((o) => o.listCat).filter((c) => !(d.categories || []).some((x) => x.name === c)))];
+  const itemsIn = (c) => new Set(all.filter((o) => o.listCat === c).map((o) => o.itemId)).size;
+  const counts = new Map(catNames.map((c) => [c, itemsIn(c)]));
+  const shownCats = catNames.filter((c) => counts.get(c)).length;
+  state.homeCatSel = (state.homeCatSel || []).filter((c) => counts.get(c));
+  const csel = state.homeCatSel;
+  const inList = all.filter((o) => !csel.length || csel.includes(o.listCat));
   const stores = STORES.filter((r) => inList.some((o) => o.retailer === r));
   const sel = (pick.stores || []).filter((r) => stores.includes(r)); // empty = All stores
   // Same product = matched across stores (canonical id), or the same name.
@@ -308,18 +316,16 @@ function renderMine(el, d) {
       .sort((a, b) => (b.saving || 0) - (a.saving || 0));
   }
   if (sel.length) pool.sort((a, b) => (b.saving || 0) - (a.saving || 0));
-  const picker = lists.length > 1
-    ? `<label class="list-pick"><span class="sr-only">List</span><select id="homelist">${lists.map((l) => `<option value="${esc(l.id)}" ${l.id === listId ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}</select></label>`
-    : `<a class="list-pick one" href="#/lists">${esc(lists[0]?.name || 'My List')} ›</a>`;
-  $('#minepick').innerHTML = picker;
+  $('#minepick').innerHTML = '<a class="list-pick one" href="#/lists">My List ›</a>';
+  const catRow = catToggles(catNames, counts, csel, new Set(all.map((o) => o.itemId)).size);
   const toggles = stores.length > 1 ? `<div class="toggles" role="group" aria-label="Stores">
       <button type="button" class="toggle all" data-store="" aria-pressed="${!sel.length}"><span class="tick" aria-hidden="true">✓</span>All stores</button>
       ${stores.map((r) => `<button type="button" class="toggle ${r}" data-store="${r}" aria-pressed="${sel.includes(r)}"><span class="tick" aria-hidden="true">✓</span>${RET[r]}</button>`).join('')}
     </div>` : '';
   let body;
-  if (!inList.length) body = `<div class="rail-empty"><b>Nothing from this list is on special right now</b>Tap ♡ on any product to watch it.<p style="margin:10px 0 0"><a class="btn small" href="#/browse">Browse products</a></p></div>`;
+  if (!inList.length) body = `<div class="rail-empty"><b>Nothing from your list is on special right now</b>Tap ♡ on any product to watch it.<p style="margin:10px 0 0"><a class="btn small" href="#/browse">Browse products</a></p></div>`;
   else body = `<div class="rail" tabindex="0" aria-label="Your items on special, swipe for more">${pool.map(tile).join('')}<div class="rail-end"><a href="#/lists"><span aria-hidden="true">→</span>See My List</a></div></div>`;
-  el.innerHTML = toggles + (inList.length ? `<p class="sec-sub" style="margin-top:0">${sel.length ? `${pool.length} on special` : `${pool.length} item${pool.length === 1 ? '' : 's'} on special · lowest price shown`}</p>` : '') + body;
+  el.innerHTML = catRow + toggles + (inList.length ? `<p class="sec-sub" style="margin-top:0">${sel.length ? `${pool.length} on special` : `${pool.length} item${pool.length === 1 ? '' : 's'} on special · lowest price shown`}</p>` : '') + body;
   markHomeLowest(el, pool);
   el.querySelectorAll('[data-store]').forEach((b) => (b.onclick = () => {
     const r = b.dataset.store;
@@ -328,8 +334,12 @@ function renderMine(el, d) {
     saveHomePick({ ...homePick(), stores: next });
     renderMine(el, d);
   }));
-  const ls = $('#homelist');
-  if (ls) ls.onchange = () => { saveHomePick({ list: ls.value, stores: [] }); renderMine(el, d); };
+  el.querySelectorAll('.cat-toggles [data-cat]').forEach((b) => (b.onclick = () => {
+    const x = el.querySelector('.cat-toggles').scrollLeft;
+    state.homeCatSel = nextCats(state.homeCatSel, b.dataset.cat, shownCats);
+    renderMine(el, d);
+    const t = el.querySelector('.cat-toggles'); if (t) t.scrollLeft = x;
+  }));
 }
 
 function bargainTiles(el, stores) {
@@ -1122,19 +1132,45 @@ function readOpts(s) {
   return { alert_mode: mode, target_cents: mode === 'target' ? Math.round(t * 100) : null };
 }
 
-function addToListSheet(p, lists, done) {
+// ----- My List categories: fixed (Top 20 groups + Other) and the person's own -----
+/** The category a product goes in unless one is picked: its Top 20 group, else Other. */
+const autoCat = (p) => (state.catGroups || []).find(([, cats]) => cats.includes(p?.category))?.[0] || 'Other';
+/** Category chips for the add / edit sheets, with "+ New category" typed in place. */
+function catPicker(cur) {
+  return `<div class="cat-pick"><p class="small muted" style="margin:0 0 6px">Category</p>
+    <div class="chips wrap" id="cats">${(state.listCats || []).map((c) => `<button type="button" class="chip ${c.name === cur ? 'on' : ''}" data-cat="${esc(c.name)}" aria-pressed="${c.name === cur}">${esc(c.name)}</button>`).join('')}
+    <button type="button" class="chip add" id="newcat">+ New category</button></div>
+    <div class="newcat-row" id="newrow" hidden><input id="newname" maxlength="30" placeholder="e.g. Weekly shop" aria-label="New category name"><button type="button" class="btn small" id="newok">Add</button></div></div>`;
+}
+function bindCatPicker(s) {
+  const box = $('#cats', s);
+  const pick = (name) => box.querySelectorAll('[data-cat]').forEach((x) => { const on = x.dataset.cat === name; x.classList.toggle('on', on); x.setAttribute('aria-pressed', on); });
+  box.addEventListener('click', (e) => { const c = e.target.closest('[data-cat]'); if (c) pick(c.dataset.cat); });
+  $('#newcat', s).onclick = () => { $('#newrow', s).hidden = false; $('#newname', s).focus(); };
+  const make = async () => {
+    try {
+      const c = await api('/api/list-categories', { method: 'POST', body: { name: $('#newname', s).value } });
+      state.listCats = [...(state.listCats || []), c];
+      $('#newcat', s).insertAdjacentHTML('beforebegin', `<button type="button" class="chip" data-cat="${esc(c.name)}">${esc(c.name)}</button>`);
+      pick(c.name); $('#newname', s).value = ''; $('#newrow', s).hidden = true;
+    } catch (err) { $('#e', s).textContent = err.message; }
+  };
+  $('#newok', s).onclick = make;
+  $('#newname', s).onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); make(); } };
+  return () => box.querySelector('.chip.on')?.dataset.cat || null;
+}
+
+function addToListSheet(p, done) {
   sheet(`<h3>Add “${esc(p.name)}”</h3>
-    ${lists.length > 1 ? `<p class="small muted" style="margin:-4px 0 6px">To which list?</p><div class="chips wrap list-pick">${lists.map((l, i) => `<label class="chip ${i === 0 ? 'on' : ''}"><input type="radio" name="list" value="${l.id}" ${i === 0 ? 'checked' : ''} hidden>${esc(l.name)}</label>`).join('')}</div>`
-      : `<input type="hidden" name="list" value="${lists[0].id}">`}
+    ${catPicker(autoCat(p))}
     ${alertOptions('any', null, p.price)}
-    <div class="err" id="e"></div><button class="btn block" id="ok">Add to ${lists.length > 1 ? 'list' : esc(lists[0].name)}</button>`, (s, close) => {
+    <div class="err" id="e"></div><button class="btn block" id="ok">Add to My List</button>`, (s, close) => {
     bindOpts(s);
-    s.querySelectorAll('.list-pick label').forEach((o) => o.addEventListener('click', () => { s.querySelectorAll('.list-pick label').forEach((x) => x.classList.toggle('on', x === o)); }));
+    const cat = bindCatPicker(s);
     $('#ok', s).onclick = async () => {
       try {
-        const listId = (s.querySelector('input[name=list]:checked') || s.querySelector('input[name=list]')).value;
-        await api(`/api/lists/${listId}/items`, { method: 'POST', body: { product_id: p.id, ...readOpts(s) } });
-        close(); toast(`Added to ${lists.find((l) => l.id === listId).name}`); await done?.(); maybeAskPush();
+        await api('/api/my-list/items', { method: 'POST', body: { product_id: p.id, category: cat(), ...readOpts(s) } });
+        close(); toast(`Added to My List · ${cat()}`); await done?.(); maybeAskPush();
       } catch (e) { $('#e', s).textContent = e.message; }
     };
   });
@@ -1144,16 +1180,18 @@ function addToListSheet(p, lists, done) {
 function editItemSheet(item, p, done) {
   const mode = item.alert_mode || item.alertMode;
   const target = item.target_cents ?? item.target;
-  sheet(`<h3>${esc(p.name)}</h3><p class="small muted" style="margin-top:-6px">On ${esc(item.list_name || 'your list')}.</p>
+  sheet(`<h3>${esc(p.name)}</h3><p class="small muted" style="margin-top:-6px">On My List.</p>
+    ${catPicker(item.category || autoCat(p))}
     ${alertOptions(mode, target, p.price)}
     <div class="err" id="e"></div>
     <div id="acts" class="row"><button class="btn danger" id="rm">Remove from list</button><button class="btn" id="ok" style="flex:1">Save</button></div>`, (s, close) => {
     bindOpts(s);
+    const cat = bindCatPicker(s);
     $('#ok', s).onclick = async () => {
-      try { await api(`/api/items/${item.id}`, { method: 'PATCH', body: readOpts(s) }); close(); toast('Alert updated'); await done?.(); } catch (e) { $('#e', s).textContent = e.message; }
+      try { await api(`/api/items/${item.id}`, { method: 'PATCH', body: { ...readOpts(s), category: cat() } }); close(); toast('Saved'); await done?.(); } catch (e) { $('#e', s).textContent = e.message; }
     };
     $('#rm', s).onclick = () => {
-      $('#acts', s).innerHTML = `<div class="confirm"><b>Remove this item from ${esc(item.list_name || 'your list')}?</b><span class="small muted">You'll stop getting alerts for it.</span>
+      $('#acts', s).innerHTML = `<div class="confirm"><b>Remove this item from My List?</b><span class="small muted">You'll stop getting alerts for it.</span>
         <div class="row"><button class="btn light" id="no" style="flex:1">Keep it</button><button class="btn danger-solid" id="yes" style="flex:1">Remove</button></div></div>`;
       $('#no', s).onclick = () => { close(); editItemSheet(item, p, done); };
       $('#yes', s).onclick = async () => { await api(`/api/items/${item.id}`, { method: 'DELETE' }); close(); toast('Removed from your list'); await done?.(); };
@@ -1209,100 +1247,119 @@ function itemRow(i, sel) {
 }
 
 const listStoresOf = (l) => STORES.filter((r) => l.items.some((i) => i.offers.some((o) => o.retailer === r)));
-function listBody(l) {
+const CAT_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 12.6V4.5a1 1 0 0 1 1-1h8.1l8 8a1.4 1.4 0 0 1 0 2l-7.1 7.1a1.4 1.4 0 0 1-2 0z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><circle cx="8.2" cy="8.2" r="1.7" fill="currentColor"/></svg>';
+/** Category toggles: "All products" + each category that has something, with counts; pick any mix. */
+function catToggles(cats, counts, sel, total) {
+  const shown = cats.filter((c) => counts.get(c));
+  if (shown.length < 2) return '';
+  return `<div class="toggles cat-toggles" role="group" aria-label="Categories">
+    <button type="button" class="toggle all" data-cat="" aria-pressed="${!sel.length}"><span class="tick" aria-hidden="true">✓</span>All products <span class="n">${total}</span></button>
+    ${shown.map((c) => `<button type="button" class="toggle" data-cat="${esc(c)}" aria-pressed="${sel.includes(c)}"><span class="tick" aria-hidden="true">✓</span>${esc(c)} <span class="n">${counts.get(c)}</span></button>`).join('')}</div>`;
+}
+/** Next selection after tapping a category toggle (all of them picked = All). */
+function nextCats(sel, c, shownCount) {
+  let next = c ? (sel.includes(c) ? sel.filter((x) => x !== c) : [...sel, c]) : [];
+  if (next.length >= shownCount) next = [];
+  return next;
+}
+
+function listBody(l, cats) {
   const stores = listStoresOf(l);
   const sel = (listStores()[l.id] || []).filter((r) => stores.includes(r));
-  const rows = l.items.map((i) => itemRow(i, sel)).filter(Boolean);
-  return l.items.length
-    ? (rows.length ? `<div class="list-rows">${rows.join('')}</div>` : `<div class="empty" style="padding:14px">Nothing on this list at ${sel.map((r) => RET[r]).join(' or ')}.</div>`)
-    : '<div class="empty" style="padding:14px">Empty. Tap ♡ on any product to add it here.</div>';
+  if (!l.items.length) return '<div class="card"><div class="empty" style="padding:14px">Your list is empty. Tap ♡ on any product to add it here.</div></div>';
+  const csel = state.listCatSel || [];
+  const groups = cats.filter((c) => !csel.length || csel.includes(c))
+    .map((c) => [c, l.items.filter((i) => i.category === c).map((i) => itemRow(i, sel)).filter(Boolean)])
+    .filter(([, rows]) => rows.length);
+  if (!groups.length) return `<div class="card"><div class="empty" style="padding:14px">Nothing here at ${sel.map((r) => RET[r]).join(' or ')}.</div></div>`;
+  return groups.map(([c, rows]) => `<section class="cat-sec"><h3 class="cat-h">${esc(c)}<span>${rows.length}</span></h3><div class="card"><div class="list-rows">${rows.join('')}</div></div></section>`).join('');
 }
 
 views.lists = async () => {
   loading(2);
   try {
-    const { lists } = await api('/api/lists');
-    app.innerHTML = `<div class="title-row"><h1>My List</h1><span class="spacer"></span>
-        ${lists.length > 1 ? '<button class="round-btn" id="reorder" aria-label="Change the order of lists"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6.5h16M4 12h16M4 17.5h16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg></button>' : ''}
-        <button class="round-btn primary" id="newlist" aria-label="New list"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z"/></svg></button></div>
-      <p class="lead small">Prices are the cheapest matching offer at the stores you pick. ${HEART_KEY}</p>
-      ${lists.map((l, idx) => {
-        const open = state.listOpen[l.id] ?? idx === 0;
-        const onSpecial = l.items.filter((i) => i.best.special).length;
-        return `<details class="card listcard" data-list="${l.id}" ${open ? 'open' : ''}>
-        <summary><span class="chev">›</span><div class="t"><b>${esc(l.name)}</b><span class="small muted">${l.items.length} item${l.items.length === 1 ? '' : 's'}${onSpecial ? ` · <span class="hot">${onSpecial} on special</span>` : ''}</span></div>${listStoresOf(l).length > 1 ? `<button class="btn small light store-btn" data-stores="${l.id}"><span>${esc(storeLabel((listStores()[l.id] || []).filter((r) => listStoresOf(l).includes(r))))}</span><svg viewBox="0 0 10 6" aria-hidden="true"><path d="M1 1l4 4 4-4"/></svg></button>` : ''}<button class="btn small light" data-edit="${l.id}">Edit</button></summary>
-        <div class="list-body">${listBody(l)}</div>
-      </details>`; }).join('')}
-      <div id="pushbox" style="margin-top:14px"></div>`;
-    app.querySelectorAll('details[data-list]').forEach((d) => d.addEventListener('toggle', () => { state.listOpen[d.dataset.list] = d.open; }));
-    app.querySelectorAll('[data-edit]').forEach((b) => (b.onclick = (e) => { e.preventDefault(); listSheet(lists.find((l) => l.id === b.dataset.edit), lists.length); }));
-    // Store filter: opens a picker; "All stores" or any mix of single stores.
-    app.querySelectorAll('[data-stores]').forEach((b) => (b.onclick = (e) => {
-      e.preventDefault();
-      const l = lists.find((x) => x.id === b.dataset.stores);
-      const stores = listStoresOf(l);
-      storeSheet(l, stores, () => {
-        const card = b.closest('details');
-        card.querySelector('.list-body').innerHTML = listBody(l);
-        b.querySelector('span').textContent = storeLabel((listStores()[l.id] || []).filter((r) => stores.includes(r)));
-        card.open = true;
-      });
-    }));
-    $('#newlist').onclick = () => listSheet(null, lists.length);
-    if ($('#reorder')) $('#reorder').onclick = () => reorderSheet(lists);
-    renderPushBox($('#pushbox'));
+    const { lists, categories = [] } = await api('/api/lists');
+    const l = lists[0];
+    state.listCats = categories;
+    const cats = [...categories.map((c) => c.name), ...new Set(l.items.map((i) => i.category).filter((c) => !categories.some((x) => x.name === c)))];
+    const counts = new Map();
+    for (const i of l.items) counts.set(i.category, (counts.get(i.category) || 0) + 1);
+    const shownCount = cats.filter((c) => counts.get(c)).length;
+    state.listCatSel = (state.listCatSel || []).filter((c) => counts.get(c));
+    const stores = listStoresOf(l);
+    const onSpecial = l.items.filter((i) => i.best.special).length;
+    const draw = () => {
+      const ssel = (listStores()[l.id] || []).filter((r) => stores.includes(r));
+      app.innerHTML = `<div class="title-row"><h1>My List</h1><span class="spacer"></span>
+          <button class="round-btn" id="mancats" aria-label="Categories">${CAT_ICON}</button></div>
+        <p class="lead small">${l.items.length} item${l.items.length === 1 ? '' : 's'}${onSpecial ? ` · <span class="hot">${onSpecial} on special</span>` : ''}. Prices are the cheapest matching offer at the stores you pick. ${HEART_KEY}</p>
+        <div class="list-filters">${catToggles(cats, counts, state.listCatSel, l.items.length)}
+          ${stores.length > 1 ? `<button class="btn small light store-btn" id="stores"><span>${esc(storeLabel(ssel))}</span><svg viewBox="0 0 10 6" aria-hidden="true"><path d="M1 1l4 4 4-4"/></svg></button>` : ''}</div>
+        <div id="listbody">${listBody(l, cats)}</div>
+        <div id="pushbox" style="margin-top:14px"></div>`;
+      app.querySelectorAll('.cat-toggles [data-cat]').forEach((b) => (b.onclick = () => {
+        const x = app.querySelector('.cat-toggles').scrollLeft;
+        state.listCatSel = nextCats(state.listCatSel, b.dataset.cat, shownCount);
+        draw();
+        const t = app.querySelector('.cat-toggles'); if (t) t.scrollLeft = x;
+      }));
+      if ($('#stores')) $('#stores').onclick = () => storeSheet(l, stores, draw);
+      $('#mancats').onclick = () => categorySheet(() => views.lists());
+      renderPushBox($('#pushbox'));
+    };
+    draw();
   } catch (e) { fail(e); }
 };
 const HEART_KEY = '<span class="hkey"><span class="hk alert sm">' + HEART + BELL + '</span> alerts on · <span class="hk quiet sm">' + HEART + '</span> no alerts</span>';
 
-function listSheet(l, count) {
-  sheet(`<h3>${l ? 'Edit list' : 'New list'}</h3>
-    <div class="field"><label>Name</label><input name="n" value="${esc(l?.name || '')}" placeholder="e.g. Weekly shop"></div><p></p>
-    <div class="row">${l && count > 1 ? '<button class="btn danger" id="del">Remove list</button>' : ''}<button class="btn" id="ok" style="flex:1">Save</button></div>`, (s, close) => {
-    $('#ok', s).onclick = async () => {
-      const body = { name: $('[name=n]', s).value };
-      if (l) await api(`/api/lists/${l.id}`, { method: 'PATCH', body }); else await api('/api/lists', { method: 'POST', body });
-      close(); views.lists();
-    };
-    const del = $('#del', s);
-    if (del) del.onclick = async () => { if (confirm('Remove this list and everything on it?')) { await api(`/api/lists/${l.id}`, { method: 'DELETE' }); close(); await loadSaved(); views.lists(); } };
-  });
-}
-
-/** Change the order of lists: drag by ≡. */
-function reorderSheet(lists) {
-  let order = lists.map((l) => ({ id: l.id, name: l.name }));
-  sheet(`<h3>Order of lists</h3><p class="small muted" style="margin-top:-4px">Hold ≡ and drag to move a list.</p><div class="card list-rows reorder" id="ro"></div><button class="btn block" id="ok">Done</button>`, (s, close) => {
-    const box = $('#ro', s);
+/** Categories: the built-in ones, and the person's own (add, rename, remove). */
+function categorySheet(onDone) {
+  let changed = false;
+  sheet(`<h3>Categories</h3><p class="small muted" style="margin-top:-4px">Pick a category when you add something to My List, or change it any time from its ♡.</p>
+    <div id="catrows"></div>
+    <div class="newcat-row"><input id="newname" maxlength="30" placeholder="New category, e.g. Weekly shop" aria-label="New category name"><button type="button" class="btn small" id="newok">Add</button></div>
+    <div class="err" id="e"></div><button class="btn block" id="ok">Done</button>`, (s, close) => {
+    const own = () => (state.listCats || []).filter((c) => !c.fixed);
     const draw = () => {
-      box.innerHTML = order.map((l, i) => `<div class="r ro-row" data-i="${i}"><span class="grip" aria-hidden="true">≡</span><span class="n"><b>${esc(l.name)}</b></span></div>`).join('');
+      $('#catrows', s).innerHTML = `<p class="cat-lbl">Your categories</p>
+        ${own().length ? `<div class="card list-rows cat-rows">${own().map((c) => `<div class="r" data-id="${esc(c.id)}"><span class="n"><b>${esc(c.name)}</b></span>
+          <button type="button" class="btn small light" data-ren="${esc(c.id)}">Rename</button><button type="button" class="btn small danger" data-del="${esc(c.id)}">Remove</button></div>`).join('')}</div>`
+          : '<p class="small muted" style="margin:0 0 10px">None yet. Add one below.</p>'}
+        <p class="cat-lbl">Built in</p><div class="chips wrap fixed-cats">${(state.listCats || []).filter((c) => c.fixed).map((c) => `<span class="chip">${esc(c.name)}</span>`).join('')}</div>`;
     };
-    const move = (from, to) => { if (to < 0 || to >= order.length || from === to) return; const [x] = order.splice(from, 1); order.splice(to, 0, x); draw(); };
     draw();
-    // Drag by the grip (touch and mouse).
-    let drag = null;
-    box.addEventListener('pointerdown', (e) => {
-      const row = e.target.closest('.ro-row');
-      if (!row) return;
-      const g = row;
-      e.preventDefault();
-      drag = { from: +row.dataset.i, row, y0: e.clientY, h: row.offsetHeight };
-      row.classList.add('dragging');
-      g.setPointerCapture(e.pointerId);
-    });
-    box.addEventListener('pointermove', (e) => {
-      if (!drag) return;
-      const dy = e.clientY - drag.y0;
-      drag.row.style.transform = `translateY(${dy}px)`;
-      drag.to = Math.max(0, Math.min(order.length - 1, drag.from + Math.round(dy / drag.h)));
-    });
-    const end = () => { if (!drag) return; const { from, to = from } = drag; drag = null; move(from, to); if (from === to) draw(); };
-    box.addEventListener('pointerup', end);
-    box.addEventListener('pointercancel', end);
-    $('#ok', s).onclick = async () => {
-      try { await api('/api/lists/order', { method: 'PUT', body: { ids: order.map((l) => l.id) } }); close(); views.lists(); } catch (err) { toast(err.message); }
+    const err = (e) => { $('#e', s).textContent = e.message; };
+    $('#catrows', s).onclick = (e) => {
+      const ren = e.target.closest('[data-ren]'); const del = e.target.closest('[data-del]');
+      const c = own().find((x) => x.id === (ren || del)?.dataset.ren || x.id === (ren || del)?.dataset.del);
+      if (!c) return;
+      const row = s.querySelector(`.r[data-id="${CSS.escape(c.id)}"]`);
+      $('#e', s).textContent = '';
+      if (ren) {
+        row.innerHTML = `<input class="ren-in" maxlength="30" value="${esc(c.name)}" aria-label="New name"><button type="button" class="btn small light" data-x>Cancel</button><button type="button" class="btn small" data-save>Save</button>`;
+        const inp = row.querySelector('input'); inp.focus(); inp.select();
+        const save = async () => {
+          try { await api(`/api/list-categories/${c.id}`, { method: 'PATCH', body: { name: inp.value } }); c.name = inp.value.replace(/\s+/g, ' ').trim(); changed = true; draw(); } catch (x) { err(x); }
+        };
+        row.querySelector('[data-save]').onclick = save;
+        inp.onkeydown = (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); save(); } };
+        row.querySelector('[data-x]').onclick = draw;
+      } else {
+        row.innerHTML = `<div class="confirm" style="flex:1"><b>Remove “${esc(c.name)}”?</b><span class="small muted">Its items stay on My List and go back to their own category.</span>
+          <div class="row"><button class="btn light" data-x style="flex:1">Keep it</button><button class="btn danger-solid" data-yes style="flex:1">Remove</button></div></div>`;
+        row.querySelector('[data-x]').onclick = draw;
+        row.querySelector('[data-yes]').onclick = async () => {
+          try { await api(`/api/list-categories/${c.id}`, { method: 'DELETE' }); state.listCats = state.listCats.filter((x) => x.id !== c.id); state.listCatSel = (state.listCatSel || []).filter((x) => x !== c.name); changed = true; draw(); } catch (x) { err(x); }
+        };
+      }
     };
-  });
+    const add = async () => {
+      try { const c = await api('/api/list-categories', { method: 'POST', body: { name: $('#newname', s).value } }); state.listCats = [...state.listCats, c]; $('#newname', s).value = ''; $('#e', s).textContent = ''; changed = true; draw(); } catch (x) { err(x); }
+    };
+    $('#newok', s).onclick = add;
+    $('#newname', s).onkeydown = (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); add(); } };
+    $('#ok', s).onclick = () => close();
+  }, () => { if (changed) { loadSaved().catch(() => {}); onDone?.(); } });
 }
 /** Same product at every store, for one list item: compare, add another store's, or say it isn't the same. */
 views.same = async (q, itemId) => {
@@ -1319,8 +1376,8 @@ views.same = async (q, itemId) => {
       <span class="acts">${hidden ? `<button class="btn small light" data-putback="${esc(o.id)}">Put back</button>` : heart(o)}</span>
     </div>`;
   app.innerHTML = `<a class="back" href="#/lists">‹ My List</a>
-    <div class="hero">${thumb(p)}<div><h1>${esc(p.name)}</h1><div class="small muted">${esc(p.size || '')}${p.brand ? ` · ${esc(p.brand)}` : ''} · on ${esc(d.item.listName)}</div></div></div>
-    <p class="small muted">Same product at ${d.offers.length} store${d.offers.length === 1 ? '' : 's'}, cheapest first. Tap ♡ to add a store's one to a list.</p>
+    <div class="hero">${thumb(p)}<div><h1>${esc(p.name)}</h1><div class="small muted">${esc(p.size || '')}${p.brand ? ` · ${esc(p.brand)}` : ''} · My List · ${esc(d.item.category || '')}</div></div></div>
+    <p class="small muted">Same product at ${d.offers.length} store${d.offers.length === 1 ? '' : 's'}, cheapest first. Tap ♡ to add a store's one to My List.</p>
     <div class="group same-list">${d.offers.map((o) => row(o, false)).join('')}</div>
     ${d.offers.length === 1 ? '<div class="empty">No other store has this product right now.</div>' : ''}
     ${others.length ? `<button class="btn light block report-btn" id="report"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 21V4h9l1 2h5v10h-7l-1-2H7v7z"/></svg>Wrong match? Report a product</button>` : ''}
