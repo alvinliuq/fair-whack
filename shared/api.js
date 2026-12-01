@@ -1771,7 +1771,8 @@ route('GET', '/api/admin/matches', async ({ env, url }) => {
   return json({ matches: rows, lastBatch: last || null });
 }, { admin: true });
 
-/** Decide many pairs at once: { approve: [ids], reject: [ids] }. Reported pairs are left for one-by-one review. */
+/** Decide many pairs at once: { approve: [ids], reject: [ids], sameStore? }. Reported pairs are left for one-by-one review.
+ *  Normally a product keeps at most one twin per store; sameStore: true lets two listings at one store join too. */
 route('POST', '/api/admin/matches/batch', async ({ env, user, request }) => {
   const b = await body(request);
   const ids = (k) => [...new Set((Array.isArray(b[k]) ? b[k] : []).map(Number).filter((n) => Number.isInteger(n) && n > 0))];
@@ -1819,7 +1820,8 @@ route('POST', '/api/admin/matches/batch', async ({ env, user, request }) => {
     }
     const storesA = new Set(groupA.map((id) => retailerOf.get(id)));
     const clash = groupB.map((id) => retailerOf.get(id)).find((r) => storesA.has(r));
-    if (clash) { skipped.push({ id: c.id, why: `already linked to another ${clash} product` }); continue; }
+    // sameStore: the admin says these are all one product, even two listings at one store ("All same").
+    if (clash && !b.sameStore) { skipped.push({ id: c.id, why: `already linked to another ${clash} product` }); continue; }
     const moved = [...new Set([c.product_a, ...groupB])];
     for (const id of moved) { touch(id); canonOf.set(id, canon); }
     stmts.push(...moved.map((id) => env.DB.prepare("UPDATE retailer_product SET canonical_product_id = ?, match_method = 'manual', match_confidence = 1 WHERE id = ?").bind(canon, id)));

@@ -138,17 +138,17 @@ function group(g) {
   const hub = hubOf(g);
   const k = (m) => (m.a_id === hub ? 'a' : 'b'), o = (m) => (k(m) === 'a' ? 'b' : 'a');
   return `<div class="card mgroup" data-group="${g.map((m) => m.id).join(',')}">
-    <div class="mhead small"><b>${g.length} possible twins for one product</b><span class="muted">· tick every one that is the same (one per store)</span></div>
+    <div class="mhead small"><b>${g.length} possible twins for one product</b><span class="muted">· tick every one that is the same</span></div>
     ${hub ? `<div class="hubrow">${side(g[0], k(g[0]), true)}</div>` : ''}
     <div class="gopts">${g.map((m) => `<label class="gopt"><input type="checkbox" data-pick="${m.id}" data-store="${esc(m[`${o(m)}_retailer`])}"><div class="mhead">${facts(m)}</div>${hub ? side(m, o(m)) : `<div class="pair">${side(m, 'a', true)}${side(m, 'b', true)}</div>`}</label>`).join('')}</div>
-    <div class="acts"><button class="btn small danger" data-gnone>All different</button><button class="btn small" data-gpick>Ticked are the same · rest different</button></div></div>`;
+    <div class="acts"><button class="btn small danger" data-gnone>All different</button><button class="btn small ghost" data-gall>All same</button><button class="btn small" data-gpick>Ticked are the same · rest different</button></div></div>`;
 }
 
-async function decide(approve, reject, { confirm = true } = {}) {
+async function decide(approve, reject, { confirm = true, sameStore = [] } = {}) {
   const { api, toast, sheet } = ctx;
   const go = async () => {
     try {
-      const r = await api('/api/admin/matches/batch', { method: 'POST', body: { approve, reject } });
+      const r = await api('/api/admin/matches/batch', { method: 'POST', body: { approve, reject, sameStore: sameStore.length > 0 } });
       const done = new Set([...approve, ...reject].filter((id) => !r.skipped.some((s) => s.id === id)));
       for (const m of data) if (done.has(m.id)) m.status = 'done';
       data = data.filter((m) => m.status !== 'done');
@@ -162,6 +162,7 @@ async function decide(approve, reject, { confirm = true } = {}) {
   if (!confirm) return go();
   const what = [approve.length && `link <b>${approve.length}</b> pair${approve.length === 1 ? '' : 's'} as the same product`, reject.length && `mark <b>${reject.length}</b> as different`].filter(Boolean).join(' and ');
   sheet(`<h3>Decide ${approve.length + reject.length} pairs?</h3><div class="confirm"><span>This will ${what} for everyone.</span>
+    ${sameStore.length ? `<span class="small"><b>${sameStore.map((r) => ctx.RET[r] || r).join(', ')}</b>: more than one listing will be linked as the same product, and the comparison will show each of their prices.</span>` : ''}
     <span class="small muted">You can undo the whole batch afterwards with “Undo last batch”.</span>
     <div class="row"><button class="btn light" id="no" style="flex:1">Cancel</button><button class="btn ${approve.length ? '' : 'danger-solid'}" id="yes" style="flex:1">Confirm</button></div></div>`, (s, close) => {
     $('#no', s).onclick = close;
@@ -194,15 +195,14 @@ function wire(singles) {
   app.querySelectorAll('[data-group]').forEach((g) => {
     const ids = g.dataset.group.split(',').map(Number);
     $('[data-gnone]', g).onclick = () => decide([], ids);
-    // One twin per store: ticking one unticks the other option from the same store.
-    g.querySelectorAll('[data-pick]').forEach((c) => (c.onchange = () => {
-      if (c.checked) g.querySelectorAll(`[data-pick][data-store="${c.dataset.store}"]`).forEach((x) => { if (x !== c) x.checked = false; });
-    }));
+    const storesOfPicks = (ids2) => ids2.map((id) => g.querySelector(`[data-pick="${id}"]`).dataset.store);
+    const twice = (ids2) => { const st = storesOfPicks(ids2); return [...new Set(st.filter((x, i) => st.indexOf(x) !== i))]; };
     $('[data-gpick]', g).onclick = () => {
       const picks = [...g.querySelectorAll('[data-pick]:checked')].map((c) => Number(c.dataset.pick));
       if (!picks.length) { toast('Tick the ones that are the same product first'); return; }
-      decide(picks, ids.filter((x) => !picks.includes(x)));
+      decide(picks, ids.filter((x) => !picks.includes(x)), { sameStore: twice(picks) });
     };
+    $('[data-gall]', g).onclick = () => decide(ids, [], { sameStore: twice(ids) });
   });
   app.querySelectorAll('[data-big]').forEach((p) => (p.onclick = () => {
     if (p.closest('[data-swipe]')?.dataset.moved) return; // the end of a swipe, not a tap

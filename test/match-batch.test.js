@@ -87,3 +87,26 @@ test('batch: one product can gain twins at two stores at once (ALDI ↔ Coles an
   await admin('/api/admin/matches/undo', {});
   assert.equal(canon('aldi:1'), 'c:aldi:1'); assert.equal(canon('coles:1'), 'c:coles:1'); assert.equal(canon('woolworths:1'), 'c:coles:1');
 });
+
+test('batch: "All same" can link two listings at one store, only when asked', async () => {
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'fw-batch3-')), 't.db');
+  migrate(file);
+  const env = { DB: makeD1(file), INVITE_CODE: 'beta', ADMIN_CODE: 'admin', SESSION_SECRET: 's' };
+  const now = new Date().toISOString();
+  for (const [id, r] of [['coles:1', 'coles'], ['chemistwarehouse:1', 'chemistwarehouse'], ['chemistwarehouse:2', 'chemistwarehouse']]) {
+    env.DB.raw.prepare("INSERT INTO retailer_product (id, retailer, retailer_product_id, name, brand, cur_price_cents, cur_captured_at, canonical_product_id, match_method) VALUES (?, ?, ?, 'BioGaia Drops', 'BioGaia', 100, ?, ?, 'self')").run(id, r, id, now, `c:${id}`);
+  }
+  const cand = (a, b) => Number(env.DB.raw.prepare("INSERT INTO match_candidate (product_a, product_b, score, status, created_at) VALUES (?, ?, 0.8, 'pending', ?)").run(a, b, now).lastInsertRowid);
+  const c1 = cand('chemistwarehouse:1', 'coles:1'), c2 = cand('chemistwarehouse:2', 'coles:1');
+  const res = await handle(new Request('http://x/api/login', { method: 'POST', body: JSON.stringify({ name: 'Boss', code: 'admin' }) }), env);
+  const cookie = res.headers.get('Set-Cookie').split(';')[0];
+  const admin = async (p, body) => { const r = await handle(new Request(`http://x${p}`, { method: body ? 'POST' : 'GET', headers: { Cookie: cookie }, body: body ? JSON.stringify(body) : undefined }), env); return { status: r.status, ...(await r.json()) }; };
+  const plain = await admin('/api/admin/matches/batch', { approve: [c1, c2] });
+  assert.equal(plain.approved, 1); assert.equal(plain.skipped.length, 1);
+  await admin('/api/admin/matches/undo', {});
+  const all = await admin('/api/admin/matches/batch', { approve: [c1, c2], sameStore: true });
+  assert.equal(all.approved, 2);
+  const canon = (id) => env.DB.raw.prepare('SELECT canonical_product_id AS c FROM retailer_product WHERE id = ?').get(id).c;
+  assert.equal(canon('chemistwarehouse:1'), canon('coles:1'));
+  assert.equal(canon('chemistwarehouse:2'), canon('coles:1'));
+});
