@@ -223,7 +223,9 @@ const HOUSE_LABEL = { 1: 'Just me', 2: '2', 3: '3', 4: '4', '5+': '5 or more' };
 
 views.welcome = async () => {
   document.body.classList.add('onboarding');
+  const here = stillHere();
   const opts = await api('/api/profile/options');
+  if (!here()) return;
   const pr = state.profile || {};
   const radio = (name, values, labels, cur) => `<div class="pills">${values.map((v) => `<label class="pill"><input type="radio" name="${name}" value="${v}" ${cur === v ? 'checked' : ''}><span>${labels[v] || v}</span></label>`).join('')}</div>`;
   app.innerHTML = `<form id="pf" class="stack profile">
@@ -977,12 +979,14 @@ function sparkline(history) {
 }
 
 views.product = async (q, id) => {
+  const here = stillHere();
   loading(1);
   try {
     // Opened from search results: counts towards the product's search popularity ("Most popular").
     const fromSearch = sessionStorage.getItem('fw.fromSearch') === id;
     if (fromSearch) sessionStorage.removeItem('fw.fromSearch');
     const d = await api(`/api/product/${encodeURIComponent(id)}${fromSearch ? '?from=search' : ''}`);
+    if (!here()) return;
     const p = d.product;
     state.products.set(p.id, p);
     const on = !!savedFor(p.id);
@@ -1005,7 +1009,7 @@ views.product = async (q, id) => {
     $('#share').onclick = async () => (await soc()).shareSheet(p).catch((e) => toast(e.message));
     markLowest();
     productWeb(p, $('#pweb'));
-  } catch (e) { fail(e); }
+  } catch (e) { if (here()) fail(e); }
 };
 /** Show "Lowest" on the cheapest price on the product page (our stores and Google Shopping), when there are 2+ to compare. */
 function markLowest() {
@@ -1270,9 +1274,11 @@ function listBody(l, cats) {
 }
 
 views.lists = async () => {
+  const here = stillHere();
   loading(2);
   try {
     const { lists, categories = [] } = await api('/api/lists');
+    if (!here()) return;
     const l = lists[0];
     state.listCats = categories;
     const cats = [...categories.map((c) => c.name), ...new Set(l.items.map((i) => i.category).filter((c) => !categories.some((x) => x.name === c)))];
@@ -1309,7 +1315,7 @@ views.lists = async () => {
       renderPushBox($('#pushbox'));
     };
     draw();
-  } catch (e) { fail(e); }
+  } catch (e) { if (here()) fail(e); }
 };
 const HEART_KEY = '<span class="hkey"><span class="hk alert sm">' + HEART + BELL + '</span> alerts on · <span class="hk quiet sm">' + HEART + '</span> no alerts</span>';
 
@@ -1390,8 +1396,10 @@ function categorySheet(onDone) {
 }
 /** Same product at every store, for one list item: compare, add another store's, or say it isn't the same. */
 views.same = async (q, itemId) => {
+  const here = stillHere();
   loading(1);
   const d = await api(`/api/items/${encodeURIComponent(itemId)}/same`);
+  if (!here()) return;
   const p = d.product;
   state.products.set(p.id, p);
   const cheapest = d.offers[0];
@@ -1690,6 +1698,10 @@ document.addEventListener('visibilitychange', () => {
   hiddenAt = 0;
 });
 
+// Pages that load before they show: if you've moved on while one was loading (tapped Home, Back, another tab),
+// it must not draw over the page you're now on. stillHere() at the start of a view, check it after each load.
+let routeSeq = 0;
+const stillHere = () => { const s = routeSeq; return () => s === routeSeq; };
 const keptHome = { nodes: null, y: 0, lastY: 0, at: 0, leaving: false, dirty: false, digest: '' };
 /** Re-draw part of Home without losing how far each swipe row was scrolled. */
 async function keepRails(draw) {
@@ -1858,6 +1870,7 @@ async function route() {
     if (state.me) setTimeout(() => soc().then((m) => m.meSheet()).catch(() => {}), 0);
   }
   lastRouted = location.hash || '#/';
+  const seq = ++routeSeq;
   // Every page change comes through here (links, back, tabs). Pop-ups that close when the page changes listen for
   // this, not for hashchange, which does not fire for moves that add a history step.
   dispatchEvent(new Event('fw:navigate'));
@@ -1886,6 +1899,8 @@ async function route() {
   // Friend requests badge: checked at most once a minute, not on every page.
   if (state.me && !state.needsProfile && Date.now() - (route.badgeAt || 0) > 60000) { route.badgeAt = Date.now(); soc().then((m) => m.refreshBadge()).catch(() => {}); }
   const isHome = !parts.length || name === 'home';
+  // Only keep it if Home is really what's on screen (a page that finished loading late must never be kept as Home).
+  if (keptHome.leaving && !app.querySelector('.home-search')) { keptHome.leaving = false; keptHome.nodes = null; }
   if (keptHome.leaving) {
     keptHome.nodes = [...app.childNodes]; keptHome.y = keptHome.lastY; keptHome.at = Date.now();
     // Swipe rows lose their position when taken off the page: note it now, put it back on return.
@@ -1895,7 +1910,7 @@ async function route() {
   keepPage(leftHash); leftHash = null;
   // Home stays exactly as you left it (scroll positions included) until you close the app.
   // Only after a change (list, alerts, settings, shares) does it quietly update the parts that changed.
-  if (isHome && keptHome.nodes && Date.now() - keptHome.at < KEEP_MS && !q.toString()) {
+  if (isHome && keptHome.nodes && keptHome.nodes.some((n) => n.querySelector?.('.home-search') || n.classList?.contains('home-search')) && Date.now() - keptHome.at < KEEP_MS && !q.toString()) {
     app.replaceChildren(...keptHome.nodes);
     resetHomeSearch();
     keptHome.nodes = null; keptHome.leaving = true;
@@ -1926,7 +1941,7 @@ async function route() {
     if (name === 'brand' || name === 'admincampaign') return await views[name](q, decodeURIComponent(parts[1] || ''));
     if (name === 'add') return await (await soc()).addPage(decodeURIComponent(parts[1] || ''));
     return await (views[name] || views.home)(q);
-  } catch (e) { fail(e); }
+  } catch (e) { if (seq === routeSeq) fail(e); }
 }
 
 // Tapping Home while already on Home also clears the search bar (no hashchange fires then).
