@@ -705,7 +705,11 @@ label.r.friend input { width: 22px; height: 22px; flex: none; accent-color: var(
 .toggle.all { --c: var(--grape); }
 .store-grid { display: grid; grid-template-rows: repeat(2, auto); grid-auto-flow: column; grid-auto-columns: 96px; gap: 14px 10px; overflow-x: auto; margin: 0 -14px; padding: 8px 14px 12px; scroll-snap-type: x mandatory; scroll-padding-left: 14px; scrollbar-width: none; -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain; }
 .store-grid::-webkit-scrollbar { display: none; }
-.store-tile { position: relative; display: flex; flex-direction: column; align-items: center; text-align: center; text-decoration: none; color: var(--ink); scroll-snap-align: start; }
+.store-tile { position: relative; display: flex; flex-direction: column; align-items: center; text-align: center; text-decoration: none; color: var(--ink); scroll-snap-align: start; -webkit-tap-highlight-color: transparent; outline: none; }
+/* iPhone's own grey tap square is off on store tiles; the logo dips a little while pressed instead. */
+.store-tile .slogo { transition: transform .12s ease, box-shadow .12s ease; }
+.store-tile:active .slogo { transform: scale(.94); box-shadow: 0 1px 2px rgba(40, 20, 90, .10); }
+.store-tile:focus-visible .slogo { outline: 2px solid var(--grape); outline-offset: 3px; }
 .slogo.big { width: 88px; height: 88px; border-radius: 20px; box-shadow: 0 1px 4px rgba(40, 20, 90, .12); }
 .slogo.big b { font-size: 36px; }
 .store-tile .st-name { margin-top: 6px; font-size: 12.5px; font-weight: 700; line-height: 1.2; max-width: 96px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
