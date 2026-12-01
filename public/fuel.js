@@ -1,8 +1,8 @@
-// FW2.0c Fuel: prices near you and along a route, on a Google map. Prices come from Google Places (fuelOptions),
-// filled in with Servo Saver (Service Victoria, about a day old) for stations and fuels Google doesn't have.
-// Places content is used live and kept only in memory for a few minutes (Google terms: no storing).
+// FW2.0c Fuel: prices near you and along a route, on a Google map. Prices come only from Servo Saver
+// (Service Victoria, about a day old, our own copy on the server: free). Google is used for the map, address
+// suggestions and working out routes, but no longer for fuel prices (cost).
 import { MAPS_KEY, loadPlaces, attachAutocomplete } from './maps.js?v=2';
-import { merge, fromServo, boxAround, SERVO_ATTRIBUTION } from './servo-merge.js?v=1';
+import { fromServo, boxAround, SERVO_ATTRIBUTION } from './servo-merge.js?v=1';
 
 let ctx; // { api, esc, toast, app, state, sheet }
 export function init(c) { ctx = c; }
@@ -24,40 +24,18 @@ const BRANDS = [
 const brandOf = (name) => (BRANDS.find(([, re]) => re.test(name)) || ['Independent', null, '#6E6880']);
 const LS = { fuel: 'fw_fuel_type', brands: 'fw_fuel_brands' };
 const NEAR_KM = 5; // first view: stations within 5 km of you
-const GOOGLE_MAX_KM = 12; // zoomed out further than this, only Servo Saver (free) is asked for new stations
 const MARKER_CAP = 60; // more stations than this in view: show the cheapest on the map, all in the list
 const get = (k, d) => { try { const v = JSON.parse(localStorage.getItem(k)); return v ?? d; } catch { return d; } };
 const set = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
 const km = (a, b) => { const R = 6371, r = Math.PI / 180; const dl = (b.lat - a.lat) * r, dg = (b.lng - a.lng) * r;
   const x = Math.sin(dl / 2) ** 2 + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin(dg / 2) ** 2; return 2 * R * Math.asin(Math.sqrt(x)); };
-const cents = (v) => (v > 10 ? v : v * 100);
 const ago = (h) => (h == null ? '' : h < 1 ? `${Math.max(1, Math.round(h * 60))} min ago` : h < 48 ? `${Math.round(h)} h ago` : `${Math.round(h / 24)} days ago`);
 const PROFILE_FUEL = { u91: 'u91', e10: 'e10', p95: 'p95', p98: 'p98', diesel: 'diesel', lpg: 'lpg' };
 
 // ---------- data ----------
 const memo = new Map(); // key -> { at, places }
 const MEMO_MS = 30 * 60000;
-/** Every paid Google search asks the server first, so the beta stays inside Google's free monthly allowance. */
-async function allow(calls = 1) { await ctx.api('/api/fuel/quota', { method: 'POST', body: { calls } }); }
-function toStation(p) {
-  const name = p.displayName?.text || p.displayName || '';
-  const loc = p.location ? (typeof p.location.lat === 'function' ? { lat: p.location.lat(), lng: p.location.lng() } : { lat: p.location.latitude ?? p.location.lat, lng: p.location.longitude ?? p.location.lng }) : null;
-  const now = Date.now();
-  const prices = {};
-  for (const f of p.fuelOptions?.fuelPrices || []) {
-    const t = String(f.type || '').toUpperCase();
-    const m = f.price || {};
-    const val = m.units != null ? Number(m.units) + Number(m.nanos || 0) / 1e9 : Number(String(m).replace(/[^\d.]/g, ''));
-    const at = f.updateTime ? new Date(f.updateTime).getTime() : null;
-    const fuel = FUELS.find((x) => x.g.includes(t));
-    if (!fuel || !Number.isFinite(val) || val <= 0) continue;
-    const c = cents(val), hours = at ? (now - at) / 3600000 : null;
-    if (!prices[fuel.k] || (fuel.g.indexOf(t) < fuel.g.indexOf(prices[fuel.k].t))) prices[fuel.k] = { c, hours, t };
-  }
-  const [brand, , color] = brandOf(name);
-  return { id: p.id, name, addr: p.formattedAddress || '', loc, prices, brand, color };
-}
-/** Servo Saver stations in a box, from our own copy on the server (free, no allowance). Never throws. */
+/** Servo Saver stations in a box, from our own copy on the server (free). */
 async function servoIn(box) {
   const now = Date.now();
   // Reuse any earlier answer whose box already covers this one (panning a little doesn't ask again).
@@ -68,19 +46,7 @@ async function servoIn(box) {
     const places = (d.stations || []).map((r) => fromServo(r, brandOf));
     memo.set(key, { at: Date.now(), places, box });
     return places;
-  } catch { return []; }
-}
-/** Google first; if Google can't be used (allowance used up, Maps failed), Servo Saver alone still answers. */
-async function combined(googleJob, servoJob) {
-  const [g, sv] = await Promise.allSettled([googleJob(), servoJob]);
-  const servo = sv.status === 'fulfilled' ? sv.value : [];
-  st.note = '';
-  if (g.status === 'rejected') {
-    if (!servo.length) throw g.reason;
-    st.note = `Google prices unavailable (${g.reason?.message || 'error'}). Showing Servo Saver prices only.`;
-    return servo;
-  }
-  return merge(g.value, servo);
+  } catch { throw new Error('Couldn’t load fuel prices. Check your connection and try again.'); }
 }
 // ---------- area on the map ----------
 // An area is a box (what the map shows), optionally narrowed to a circle (the first 5 km view around you).
@@ -88,41 +54,9 @@ const inBox = (p, b) => p && p.lat >= b.s && p.lat <= b.n && p.lng >= b.w && p.l
 const padBox = (b, f) => { const dy = (b.n - b.s) * f, dx = (b.e - b.w) * f; return { s: b.s - dy, n: b.n + dy, w: b.w - dx, e: b.e + dx }; };
 const nearArea = (c) => ({ box: boxAround([c], NEAR_KM), circle: { c, km: NEAR_KM } });
 const inArea = (s, a) => inBox(s.loc, a.box) && (!a.circle || km(a.circle.c, s.loc) <= a.circle.km + 0.05);
-/** All stations in an area: Servo Saver for the whole area, Google where we've searched (one new search per new area). */
+/** All stations in an area (Servo Saver only). */
 async function stationsIn(area) {
-  const all = await combined(() => googleFor(area.box), servoIn(padBox(area.box, 0.15)));
-  return all.filter((s) => inArea(s, area));
-}
-const gcache = new Map(); // Google stations seen in the last 30 min: id -> station
-const gsearch = []; // Google searches done: { c, r, at }
-async function googleFor(b) {
-  const now = Date.now();
-  for (const [id, s] of gcache) if (now - s.at > MEMO_MS) gcache.delete(id);
-  for (let i = gsearch.length - 1; i >= 0; i--) if (now - gsearch[i].at > MEMO_MS) gsearch.splice(i, 1);
-  const c = { lat: (b.s + b.n) / 2, lng: (b.w + b.e) / 2 };
-  const r = Math.max(2, km({ lat: b.s, lng: b.w }, { lat: b.n, lng: b.e }) / 2);
-  // A new Google search only when the view is a new area and close enough in for 20 results to mean something.
-  const covered = r > GOOGLE_MAX_KM || gsearch.some((x) => km(x.c, c) <= Math.max(1, r * 0.4) && x.r >= r * 0.7);
-  if (!covered) {
-    const list = await googleNearby(c, Math.min(10, r));
-    gsearch.push({ c, r: Math.min(10, r), at: now });
-    for (const s of list) gcache.set(s.id, { ...s, at: now });
-  }
-  return [...gcache.values()].filter((s) => inBox(s.loc, b));
-}
-async function googleNearby(center, radiusKm = 10) {
-  const lib = await loadPlaces();
-  if (!lib?.Place?.searchNearby) throw new Error('Google Maps didn’t load. Check your connection and try again.');
-  // One search returns the 20 nearest stations (each search counts against the free allowance).
-  await allow(1);
-  const res = [await lib.Place.searchNearby({
-    fields: ['id', 'displayName', 'formattedAddress', 'location', 'fuelOptions'],
-    locationRestriction: { center, radius: Math.round(radiusKm * 1000) },
-    includedPrimaryTypes: ['gas_station'], maxResultCount: 20, rankPreference: 'DISTANCE',
-  })];
-  const seen = new Map();
-  for (const { places } of res) for (const p of places || []) if (!seen.has(p.id)) seen.set(p.id, toStation(p));
-  return [...seen.values()].filter((s) => s.loc);
+  return (await servoIn(padBox(area.box, 0.15))).filter((s) => inArea(s, area));
 }
 
 // polyline (Google encoded) → [{lat,lng}]
@@ -157,42 +91,8 @@ function distToPath(p, path) {
   return best;
 }
 async function alongRoute(route, corridorKm) {
-  const key = `r:${route.enc.length}:${route.enc.slice(0, 60)}`;
-  const hit = memo.get(key);
-  if (hit && Date.now() - hit.at < MEMO_MS) return hit.places.filter((s) => s.off <= corridorKm);
-  const all = await combined(() => googleAlong(route, corridorKm), servoIn(boxAround(route.path, 3.2)));
-  for (const s of all) if (s.off == null) s.off = distToPath(s.loc, route.path);
-  memo.set(key, { at: Date.now(), places: all });
+  const all = (await servoIn(boxAround(route.path, 3.2))).map((s) => ({ ...s, off: s.off ?? distToPath(s.loc, route.path) }));
   return all.filter((s) => s.off <= corridorKm);
-}
-async function googleAlong(route, corridorKm) {
-  let raw = [];
-  await allow(1);
-  try {
-    const r = await fetch('https://places.googleapis.com/v1/places:searchText', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Goog-Api-Key': MAPS_KEY, 'X-Goog-FieldMask': 'places.id,places.displayName,places.formattedAddress,places.location,places.fuelOptions' },
-      body: JSON.stringify({ textQuery: 'petrol station', includedType: 'gas_station', pageSize: 20, searchAlongRouteParameters: { polyline: { encodedPolyline: route.enc } } }),
-    });
-    const d = await r.json();
-    if (!r.ok) throw new Error(d.error?.message || 'search failed');
-    raw = (d.places || []).map(toStation);
-  } catch {
-    // Fallback: three circles (start, middle, end of the route).
-    const lib = await loadPlaces();
-    if (lib?.Place?.searchNearby) {
-      await allow(3);
-      const pts = [route.path[0], route.path[Math.floor(route.path.length / 2)], route.path[route.path.length - 1]];
-      const res = await Promise.all(pts.map((c) => lib.Place.searchNearby({
-        fields: ['id', 'displayName', 'formattedAddress', 'location', 'fuelOptions'],
-        locationRestriction: { center: c, radius: Math.round(Math.max(3000, corridorKm * 1000 + 1000)) }, includedPrimaryTypes: ['gas_station'], maxResultCount: 20, rankPreference: 'DISTANCE',
-      }).catch(() => ({ places: [] }))));
-      for (const { places } of res) raw.push(...(places || []).map(toStation));
-    }
-  }
-  const seen = new Map();
-  for (const s of raw) if (s.loc && !seen.has(s.id)) { s.off = distToPath(s.loc, route.path); seen.set(s.id, s); }
-  return [...seen.values()];
 }
 
 // ---------- map ----------
@@ -262,12 +162,10 @@ export async function page(q) {
   app.innerHTML = `<a class="back" href="#/more">‹ More</a><h1>⛽ Fuel</h1>
     <div class="seg wide" role="tablist">${[['near', 'Nearby'], ['route', 'Route'], ['saved', 'Saved']].map(([k, l]) => `<a href="#/fuel?tab=${k}" data-replace class="${st.tab === k ? 'on' : ''}">${l}</a>`).join('')}</div>
     <div id="fz"></div><p class="small muted" id="fquota"></p>`;
-  if (ctx.state.me?.isAdmin) Promise.all([ctx.api('/api/fuel/quota').catch(() => null), ctx.api('/api/fuel/servo/status').catch(() => null)]).then(([u, sv]) => {
-    const el = document.getElementById('fquota'); if (!el) return;
-    const g = u ? `${u.usedMonth} of ${u.limits.month} Google fuel searches used this month (free allowance 1,000).` : '';
-    const s = !sv ? '' : !sv.configured ? ' Servo Saver: key not set (SERVO_SAVER_CONSUMER_ID).'
-      : ` Servo Saver: ${sv.count} stations${sv.okAt ? `, copied ${new Date(sv.okAt).toLocaleString('en-AU', { dateStyle: 'short', timeStyle: 'short' })}` : ', not copied yet'}${sv.error ? `. Last error: ${sv.error}` : ''}.`;
-    el.textContent = `Admin: ${g}${s}`;
+  if (ctx.state.me?.isAdmin) ctx.api('/api/fuel/servo/status').catch(() => null).then((sv) => {
+    const el = document.getElementById('fquota'); if (!el || !sv) return;
+    el.textContent = !sv.configured ? 'Admin: Servo Saver key not set (SERVO_SAVER_CONSUMER_ID).'
+      : `Admin: Servo Saver ${sv.count} stations${sv.okAt ? `, copied ${new Date(sv.okAt).toLocaleString('en-AU', { dateStyle: 'short', timeStyle: 'short' })}` : ', not copied yet'}${sv.error ? `. Last error: ${sv.error}` : ''}.`;
   });
   if (st.tab === 'near') return nearTab();
   if (st.tab === 'route') return routeTab();
@@ -304,7 +202,6 @@ function render(stations, center) {
   if (info) info.innerHTML = v.rows.length
     ? `${v.rows.length} station${v.rows.length === 1 ? '' : 's'} with ${esc(FUELS.find((f) => f.k === v.fk).label)} prices${v.lo < v.hi ? ` · cheapest <b>${v.lo.toFixed(1)}</b> · dearest <b>${v.hi.toFixed(1)}</b>` : ` · <b>${v.lo.toFixed(1)}</b>`} ¢/L${ages.length ? ` · prices typically ${ago(ages[Math.floor(ages.length / 2)])}` : ''}`
     : (st.tab === 'route' && st.routeView !== 'here' ? 'No prices for this fuel along the route. Try another fuel, more brands or a wider distance off the route.' : 'No prices for this fuel here. Try another fuel or more brands, or move the map.');
-  if (info && st.note) info.innerHTML += `<br><span class="muted">${esc(st.note)}</span>`;
   // markers
   if (gm) {
     clearMarkers();
@@ -334,14 +231,12 @@ function render(stations, center) {
 function showStation(s) {
   const { esc, sheet } = ctx;
   if (!s) return;
-  const placeId = s.src === 'servo' ? '' : `&destination_place_id=${encodeURIComponent(s.id)}`;
-  const dest = `https://www.google.com/maps/dir/?api=1&destination=${s.loc.lat},${s.loc.lng}${placeId}`;
-  const srcs = new Set(FUELS.filter((f) => s.prices[f.k]).map((f) => s.prices[f.k].src));
+  const dest = `https://www.google.com/maps/dir/?api=1&destination=${s.loc.lat},${s.loc.lng}`;
   sheet(`<h3>${esc(s.name)}</h3><p class="small muted" style="margin:-4px 0 10px">${esc(s.addr)}</p>
-    ${FUELS.filter((f) => s.prices[f.k]).map((f) => `<div class="row" style="justify-content:space-between;padding:6px 0;border-top:1px solid var(--line)"><span>${f.label}</span><span><b>${s.prices[f.k].c.toFixed(1)}</b> ¢/L <small class="muted">${ago(s.prices[f.k].hours)}${s.prices[f.k].src === 'servo' ? ' · Servo Saver' : ' · Google'}</small></span></div>`).join('') || '<p class="muted">No prices for this station yet.</p>'}
+    ${FUELS.filter((f) => s.prices[f.k]).map((f) => `<div class="row" style="justify-content:space-between;padding:6px 0;border-top:1px solid var(--line)"><span>${f.label}</span><span><b>${s.prices[f.k].c.toFixed(1)}</b> ¢/L <small class="muted">${ago(s.prices[f.k].hours)}</small></span></div>`).join('') || '<p class="muted">No prices for this station yet.</p>'}
     <p style="margin-top:14px"><a class="btn block" href="${dest}" target="_blank" rel="noopener">Directions in Google Maps</a></p>
-    <p class="small muted center">${srcs.has('servo') ? 'Servo Saver prices are about a day old.' : 'Prices from Google.'} Check the price board before you fill up.</p>
-    ${srcs.has('servo') ? `<p class="small muted center">${SERVO_ATTRIBUTION}</p>` : ''}`);
+    <p class="small muted center">Prices from Servo Saver, about a day old. Check the price board before you fill up.</p>
+    <p class="small muted center">${SERVO_ATTRIBUTION}</p>`);
 }
 
 function bindChips(reload) {
@@ -388,7 +283,7 @@ function bindChips(reload) {
 function shell(extraTop = '') {
   return `${extraTop}${chipsBar()}<p class="small muted finfo" id="fz-info">Loading prices…</p>
     <div id="fz-body"><div class="fmap" id="fz-map"></div><button class="flocate" id="fz-loc" aria-label="Use my location">➤</button><div id="fz-list" class="flist"></div></div>
-    <p class="small muted" style="margin-top:8px">Prices from Google and Servo Saver. Servo Saver prices are about a day old; each price shows how old it is. Check the price board before you fill up.</p>
+    <p class="small muted" style="margin-top:8px">Prices from Servo Saver (Service Victoria), about a day old; each price shows how old it is. Check the price board before you fill up.</p>
     <p class="small muted" style="margin-top:4px">${SERVO_ATTRIBUTION}.</p>`;
 }
 
@@ -421,7 +316,7 @@ async function nearTab() {
     const info = document.getElementById('fz-info'); if (!info) return;
     info.textContent = 'Loading prices…';
     where();
-    if (force) { memo.clear(); gcache.clear(); gsearch.length = 0; }
+    if (force) memo.clear();
     const area = (vw.user && viewArea()) || nearArea(st.center);
     try { const list = await stationsIn(area); if (seq !== vw.seq) return; render(list, st.center); }
     catch (e) { if (seq === vw.seq) info.textContent = e.message; }
@@ -516,7 +411,7 @@ async function routeTab() {
     const reload = async (force) => {
       const seq = ++vw.seq;
       const info = document.getElementById('fz-info'); if (!info) return;
-      if (force) { memo.clear(); gcache.clear(); gsearch.length = 0; }
+      if (force) memo.clear();
       try {
         if (st.routeView === 'here') {
           info.textContent = 'Loading prices…';

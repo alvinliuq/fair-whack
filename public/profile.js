@@ -100,7 +100,7 @@ export async function modulePage(id, q) {
     <div class="card"><b>Coming soon</b><p class="small muted" style="margin:6px 0 0">${id === 'fuel'
     ? 'Fuel prices on a map near you, along any route from A to B, with brand filters and the cheapest and dearest marked.'
     : 'Every Victorian electricity and gas plan compared against your home, with an estimate of what you could save each month.'}</p></div>
-    ${id === 'fuel' && ctx.state.me?.isAdmin ? '<p><a class="btn small light" href="#/fueltest">Admin: test Google fuel prices</a></p>' : ''}
+    ${''}
     <h2 class="sec-title">Get ready</h2><div id="sp"></div>`;
   const d = await load();
   document.getElementById('sp').innerHTML = sectionCard(s, d.answers, esc);
