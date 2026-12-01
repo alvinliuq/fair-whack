@@ -353,7 +353,7 @@ async function resize(db) {
   let last = '', checked = 0, changed = 0;
   for (;;) {
     const rows = await db.all(`SELECT id, name, size_text, size_value, size_unit, pack_count, cur_price_cents FROM retailer_product
-      WHERE id > ? AND (lower(name) LIKE '%mg%' OR lower(COALESCE(size_text, '')) LIKE '%mg%' OR lower(name) LIKE '%soft gel%' OR lower(name) LIKE '%gumm%' OR lower(name) LIKE '%chewable%' OR lower(name) LIKE '%lozenge%' OR lower(name) LIKE '%vegecap%' OR lower(name) LIKE '% x %' OR lower(name) LIKE '%×%')
+      WHERE id > ? AND (lower(name) LIKE '%mg%' OR lower(COALESCE(size_text, '')) LIKE '%mg%' OR lower(name) LIKE '%soft gel%' OR lower(name) LIKE '%gumm%' OR lower(name) LIKE '%chewable%' OR lower(name) LIKE '%lozenge%' OR lower(name) LIKE '%vegecap%' OR lower(name) LIKE '% x %' OR lower(name) LIKE '%×%' OR lower(COALESCE(size_text, '')) LIKE '%x%')
       ORDER BY id LIMIT 2000`, [last]);
     if (!rows.length) break;
     last = rows[rows.length - 1].id; checked += rows.length;

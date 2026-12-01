@@ -60,3 +60,12 @@ test('alert rules', () => {
 test('csv', () => {
   assert.deepEqual(parseCsv('a,"b, c",d\n1,2,3'), [['a', 'b, c', 'd'], ['1', '2', '3']]);
 });
+
+test('"80 x 3 pack" is 240 items, "80 pack" is 80', async () => {
+  const { parseSize } = await import('../shared/normalize.js');
+  assert.equal(parseSize('80 x 3 pack').size_value, 240);
+  assert.equal(parseSize('', 'Curash Simply Water Wipes 80 x 3 pack').size_value, 240);
+  assert.equal(parseSize('80 pack').size_value, 80);
+  assert.equal(parseSize('250mL x 4 pack').size_value, 1000);
+  assert.equal(parseSize('10 x 375ml').size_value, 3750);
+});

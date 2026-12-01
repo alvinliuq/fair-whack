@@ -90,6 +90,12 @@ export function parseSize(sizeText, name = '') {
       const [unit, f] = UNIT_MAP[m[2]];
       return { pack_count: 1, size_value: round(num(m[1]) * f), size_unit: unit };
     }
+    // "80 x 3 pack" = three packs of 80: 240 items, not 80.
+    m = s.match(/(\d+)\s*[x×]\s*(\d+)\s*(?:pack|pk|packs)\b/);
+    if (m) {
+      const n = parseInt(m[1], 10) * parseInt(m[2], 10);
+      if (n > 0 && n < 10000) return { pack_count: n, size_value: n, size_unit: 'each' };
+    }
     m = s.match(new RegExp(`(\\d+)\\s*(${COUNT_WORDS})\\b`));
     if (m) {
       const n = parseInt(m[1], 10);
