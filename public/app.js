@@ -437,7 +437,7 @@ function openGroup(card, [name, ids, icon, bg], count, gi, again) {
   let closed = false;
   const close = (go) => {
     if (closed) return; closed = true;
-    removeEventListener('hashchange', onHash);
+    removeEventListener('fw:navigate', onHash);
     const now = card.getBoundingClientRect();
     const t = `translate(${now.left - to.left}px, ${now.top - to.top}px) scale(${now.width / to.width}, ${now.height / to.height})`;
     back.animate([{ opacity: 1 }, { opacity: 0 }], { duration: go ? 0 : dur, fill: 'both' });
@@ -446,7 +446,7 @@ function openGroup(card, [name, ids, icon, bg], count, gi, again) {
     if (!go) history.replaceState(history.state, '', '#/browse');
   };
   const onHash = () => close(true);
-  addEventListener('hashchange', onHash);
+  addEventListener('fw:navigate', onHash); // any move to another page (store tile, tab, back) closes it
   back.onclick = () => close();
   panel.querySelector('.grp-x').onclick = () => close();
   panel.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); });
@@ -1713,6 +1713,9 @@ async function route() {
     if (state.me) setTimeout(() => soc().then((m) => m.meSheet()).catch(() => {}), 0);
   }
   lastRouted = location.hash || '#/';
+  // Every page change comes through here (links, back, tabs). Pop-ups that close when the page changes listen for
+  // this, not for hashchange, which does not fire for moves that add a history step.
+  dispatchEvent(new Event('fw:navigate'));
   const [path, query] = (location.hash.slice(1) || '/').split('?');
   const q = new URLSearchParams(query || '');
   const parts = path.split('/').filter(Boolean);

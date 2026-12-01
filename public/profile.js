@@ -317,7 +317,7 @@ export async function editor(id) {
   const confirmClear = () => window.confirm(`Clear everything in ${s.title}?${id === 'about' ? ' Your age, gender and favourite categories from sign-up stay.' : ''}`);
   const leave = (e) => { if (dirty) { e.preventDefault(); e.returnValue = ''; } };
   addEventListener('beforeunload', leave);
-  addEventListener('hashchange', () => removeEventListener('beforeunload', leave), { once: true });
+  addEventListener('fw:navigate', () => removeEventListener('beforeunload', leave), { once: true });
   render();
 }
 
