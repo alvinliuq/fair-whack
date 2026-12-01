@@ -502,6 +502,7 @@ h1 { letter-spacing: -.025em; }
 .fchip.on { border-color: var(--grape); color: var(--grape-d); background: var(--lilac-soft); }
 .fchip.right { margin-left: auto; }
 .finfo { margin: 0 0 8px; }
+.fwhere { margin: 0 0 6px; }
 #fz-body { position: relative; }
 .fmap { height: calc(100dvh - 330px); min-height: 360px; border-radius: var(--r); overflow: hidden; background: #E9E5F3; }
 .flocate { position: absolute; right: 12px; top: 12px; width: 42px; height: 42px; border-radius: 50%; border: 0; background: #fff; box-shadow: var(--shadow); font-size: 17px; color: var(--grape); cursor: pointer; transform: rotate(-45deg); }

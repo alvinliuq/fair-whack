@@ -22,7 +22,10 @@ const BRANDS = [
   ['Puma', /puma/i, '#E2001A'], ['Viva', /viva energy/i, '#7A1F7A'],
 ];
 const brandOf = (name) => (BRANDS.find(([, re]) => re.test(name)) || ['Independent', null, '#6E6880']);
-const LS = { fuel: 'fw_fuel_type', radius: 'fw_fuel_radius', brands: 'fw_fuel_brands' };
+const LS = { fuel: 'fw_fuel_type', brands: 'fw_fuel_brands' };
+const NEAR_KM = 5; // first view: stations within 5 km of you
+const GOOGLE_MAX_KM = 12; // zoomed out further than this, only Servo Saver (free) is asked for new stations
+const MARKER_CAP = 60; // more stations than this in view: show the cheapest on the map, all in the list
 const get = (k, d) => { try { const v = JSON.parse(localStorage.getItem(k)); return v ?? d; } catch { return d; } };
 const set = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
 const km = (a, b) => { const R = 6371, r = Math.PI / 180; const dl = (b.lat - a.lat) * r, dg = (b.lng - a.lng) * r;
@@ -56,13 +59,14 @@ function toStation(p) {
 }
 /** Servo Saver stations in a box, from our own copy on the server (free, no allowance). Never throws. */
 async function servoIn(box) {
-  const key = `s:${[box.s, box.w, box.n, box.e].map((x) => x.toFixed(2)).join(',')}`;
-  const hit = memo.get(key);
-  if (hit && Date.now() - hit.at < MEMO_MS) return hit.places;
+  const now = Date.now();
+  // Reuse any earlier answer whose box already covers this one (panning a little doesn't ask again).
+  for (const [k, v] of memo) if (k.startsWith('s:') && now - v.at < MEMO_MS && v.box && v.box.s <= box.s && v.box.n >= box.n && v.box.w <= box.w && v.box.e >= box.e) return v.places;
+  const key = `s:${[box.s, box.w, box.n, box.e].map((x) => x.toFixed(3)).join(',')}`;
   try {
     const d = await ctx.api(`/api/fuel/servo?s=${box.s.toFixed(4)}&w=${box.w.toFixed(4)}&n=${box.n.toFixed(4)}&e=${box.e.toFixed(4)}`);
     const places = (d.stations || []).map((r) => fromServo(r, brandOf));
-    memo.set(key, { at: Date.now(), places });
+    memo.set(key, { at: Date.now(), places, box });
     return places;
   } catch { return []; }
 }
@@ -78,22 +82,42 @@ async function combined(googleJob, servoJob) {
   }
   return merge(g.value, servo);
 }
-async function nearby(center, radiusKm) {
-  const key = `n:${center.lat.toFixed(3)},${center.lng.toFixed(3)}`;
-  const hit = memo.get(key);
-  if (hit && Date.now() - hit.at < MEMO_MS) return hit.places.filter((s) => km(center, s.loc) <= radiusKm + 0.05);
-  const all = await combined(() => googleNearby(center), servoIn(boxAround([center], 10)));
-  memo.set(key, { at: Date.now(), places: all });
-  return all.filter((s) => km(center, s.loc) <= radiusKm + 0.05);
+// ---------- area on the map ----------
+// An area is a box (what the map shows), optionally narrowed to a circle (the first 5 km view around you).
+const inBox = (p, b) => p && p.lat >= b.s && p.lat <= b.n && p.lng >= b.w && p.lng <= b.e;
+const padBox = (b, f) => { const dy = (b.n - b.s) * f, dx = (b.e - b.w) * f; return { s: b.s - dy, n: b.n + dy, w: b.w - dx, e: b.e + dx }; };
+const nearArea = (c) => ({ box: boxAround([c], NEAR_KM), circle: { c, km: NEAR_KM } });
+const inArea = (s, a) => inBox(s.loc, a.box) && (!a.circle || km(a.circle.c, s.loc) <= a.circle.km + 0.05);
+/** All stations in an area: Servo Saver for the whole area, Google where we've searched (one new search per new area). */
+async function stationsIn(area) {
+  const all = await combined(() => googleFor(area.box), servoIn(padBox(area.box, 0.15)));
+  return all.filter((s) => inArea(s, area));
 }
-async function googleNearby(center) {
+const gcache = new Map(); // Google stations seen in the last 30 min: id -> station
+const gsearch = []; // Google searches done: { c, r, at }
+async function googleFor(b) {
+  const now = Date.now();
+  for (const [id, s] of gcache) if (now - s.at > MEMO_MS) gcache.delete(id);
+  for (let i = gsearch.length - 1; i >= 0; i--) if (now - gsearch[i].at > MEMO_MS) gsearch.splice(i, 1);
+  const c = { lat: (b.s + b.n) / 2, lng: (b.w + b.e) / 2 };
+  const r = Math.max(2, km({ lat: b.s, lng: b.w }, { lat: b.n, lng: b.e }) / 2);
+  // A new Google search only when the view is a new area and close enough in for 20 results to mean something.
+  const covered = r > GOOGLE_MAX_KM || gsearch.some((x) => km(x.c, c) <= Math.max(1, r * 0.4) && x.r >= r * 0.7);
+  if (!covered) {
+    const list = await googleNearby(c, Math.min(10, r));
+    gsearch.push({ c, r: Math.min(10, r), at: now });
+    for (const s of list) gcache.set(s.id, { ...s, at: now });
+  }
+  return [...gcache.values()].filter((s) => inBox(s.loc, b));
+}
+async function googleNearby(center, radiusKm = 10) {
   const lib = await loadPlaces();
   if (!lib?.Place?.searchNearby) throw new Error('Google Maps didn’t load. Check your connection and try again.');
   // One search returns the 20 nearest stations (each search counts against the free allowance).
   await allow(1);
   const res = [await lib.Place.searchNearby({
     fields: ['id', 'displayName', 'formattedAddress', 'location', 'fuelOptions'],
-    locationRestriction: { center, radius: 10000 }, // always the widest area; the chosen area is filtered on the device
+    locationRestriction: { center, radius: Math.round(radiusKm * 1000) },
     includedPrimaryTypes: ['gas_station'], maxResultCount: 20, rankPreference: 'DISTANCE',
   })];
   const seen = new Map();
@@ -186,12 +210,43 @@ function clearMarkers() { for (const m of gm?.markers || []) m.map = null; if (g
 function meMarker(pos) {
   if (!gm) return;
   if (gm.me) gm.me.map = null;
+  gm.me = null;
+  if (!pos) return;
   const d = document.createElement('div'); d.className = 'fme';
   gm.me = new gm.AME({ map: gm.map, position: pos, content: d, zIndex: 1 });
 }
+/** Where the phone is now, or null (no permission, no fix). */
+function whereAmI() {
+  return new Promise((res) => {
+    if (!navigator.geolocation) return res(null);
+    navigator.geolocation.getCurrentPosition((p) => res({ lat: p.coords.latitude, lng: p.coords.longitude, label: 'your location', here: true }),
+      () => res(null), { timeout: 8000, maximumAge: 60000 });
+  });
+}
+// Map moves: our own moves (fitting 5 km, fitting a route) don't count; once the person drags or zooms,
+// the stations shown follow the map.
+const vw = { auto: false, user: false, timer: 0, autoT: 0, seq: 0 };
+function ourMove(fn) { vw.auto = true; vw.user = false; clearTimeout(vw.autoT); vw.autoT = setTimeout(() => (vw.auto = false), 1200); fn(); }
+function fitAround(c) { if (!gm?.map) return; const b = boxAround([c], NEAR_KM); ourMove(() => gm.map.fitBounds({ south: b.s, west: b.w, north: b.n, east: b.e }, 0)); }
+function fitRoute(path) { if (!gm?.map) return; const b = new google.maps.LatLngBounds(); path.forEach((p) => b.extend(p)); ourMove(() => gm.map.fitBounds(b, 40)); }
+function viewArea() {
+  const b = gm?.map?.getBounds(); if (!b) return null;
+  const ne = b.getNorthEast(), sw = b.getSouthWest();
+  return { box: { s: sw.lat(), w: sw.lng(), n: ne.lat(), e: ne.lng() } };
+}
+function watchView(onMove) {
+  const m = gm.map;
+  m.addListener('dragstart', () => { vw.auto = false; vw.user = true; });
+  m.addListener('zoom_changed', () => { if (!vw.auto) vw.user = true; });
+  m.addListener('idle', () => {
+    if (!vw.user || vw.auto) return;
+    clearTimeout(vw.timer);
+    vw.timer = setTimeout(() => { if (gm?.map === m) onMove(); }, 450);
+  });
+}
 
 // ---------- page ----------
-const st = { tab: 'near', center: null, centerLabel: '', list: false, sel: null, route: null, points: [], corridor: 1, stations: [] };
+const st = { tab: 'near', center: null, pending: null, me: null, list: false, sel: null, route: null, routeView: 'route', points: [], corridor: 1, stations: [] };
 
 export async function page(q) {
   const { app, esc } = ctx;
@@ -225,7 +280,7 @@ function chipsBar() {
   return `<div class="fchips">
     <button class="fchip on" data-act="fuel">⛽ ${fuel.label}</button>
     <button class="fchip ${brands.length ? 'on' : ''}" data-act="brands">🏷 ${brands.length ? `Brands (${brands.length})` : 'Brands'}</button>
-    ${st.tab === 'near' ? `<button class="fchip" data-act="radius">${get(LS.radius, 5)} km</button>` : `<button class="fchip" data-act="corridor">Within ${st.corridor} km</button>`}
+    ${st.tab === 'near' ? '' : st.routeView === 'here' ? '<button class="fchip on" data-act="wholeroute">↺ Whole route</button>' : `<button class="fchip" data-act="corridor">Within ${st.corridor} km</button>`}
     <button class="fchip right" data-act="list">${st.list ? '🗺 Map' : '☰ List'}</button></div>`;
 }
 
@@ -248,12 +303,14 @@ function render(stations, center) {
   const ages = v.rows.map((s) => s.prices[v.fk].hours).filter((x) => x != null).sort((x, y) => x - y);
   if (info) info.innerHTML = v.rows.length
     ? `${v.rows.length} station${v.rows.length === 1 ? '' : 's'} with ${esc(FUELS.find((f) => f.k === v.fk).label)} prices${v.lo < v.hi ? ` · cheapest <b>${v.lo.toFixed(1)}</b> · dearest <b>${v.hi.toFixed(1)}</b>` : ` · <b>${v.lo.toFixed(1)}</b>`} ¢/L${ages.length ? ` · prices typically ${ago(ages[Math.floor(ages.length / 2)])}` : ''}`
-    : 'No prices for this fuel here. Try another fuel, more brands or a wider area.';
+    : (st.tab === 'route' && st.routeView !== 'here' ? 'No prices for this fuel along the route. Try another fuel, more brands or a wider distance off the route.' : 'No prices for this fuel here. Try another fuel or more brands, or move the map.');
   if (info && st.note) info.innerHTML += `<br><span class="muted">${esc(st.note)}</span>`;
   // markers
   if (gm) {
     clearMarkers();
-    for (const s of v.rows) {
+    const shown = v.rows.length > MARKER_CAP ? [...v.rows.slice(0, MARKER_CAP - 1), v.rows[v.rows.length - 1]] : v.rows;
+    if (info && shown.length < v.rows.length) info.innerHTML += `<br><span class="muted">The map shows the ${MARKER_CAP - 1} cheapest and the dearest. Zoom in to see every station, or open the list.</span>`;
+    for (const s of shown) {
       const p = s.prices[v.fk].c;
       const tag = v.lo < v.hi && p === v.lo ? 'low' : v.lo < v.hi && p === v.hi ? 'high' : '';
       const d = document.createElement('button');
@@ -298,12 +355,7 @@ function bindChips(reload) {
         s.querySelectorAll('[data-f]').forEach((x) => (x.onclick = () => { set(LS.fuel, x.dataset.f); close(); reload(); }));
       });
     }
-    if (act === 'radius') {
-      const cur = get(LS.radius, 5);
-      const close = sheet(`<h3>Search area</h3><div class="pills">${[2, 5, 10].map((r) => `<button class="pill-btn ${r === cur ? 'on' : ''}" data-r="${r}">${r} km</button>`).join('')}</div>`, (s) => {
-        s.querySelectorAll('[data-r]').forEach((x) => (x.onclick = () => { set(LS.radius, Number(x.dataset.r)); close(); reload(); }));
-      });
-    }
+    if (act === 'wholeroute') { st.routeView = 'route'; if (st.route) fitRoute(st.route.path); reload(); return; }
     if (act === 'corridor') {
       const close = sheet(`<h3>How far off the route?</h3><div class="pills">${[0.5, 1, 2, 3].map((r) => `<button class="pill-btn ${r === st.corridor ? 'on' : ''}" data-c="${r}">${r} km</button>`).join('')}</div>`, (s) => {
         s.querySelectorAll('[data-c]').forEach((x) => (x.onclick = () => { st.corridor = Number(x.dataset.c); close(); reload(); }));
@@ -343,36 +395,52 @@ function shell(extraTop = '') {
 async function nearTab() {
   const { esc, toast } = ctx;
   const fz = document.getElementById('fz');
-  if (!st.center) st.center = st.home || null;
+  if (st.pending) { st.center = st.pending; st.pending = null; } // "Prices near" a saved place
+  else {
+    // Opening Nearby always starts from where the phone is now; home address if location isn't allowed.
+    fz.innerHTML = '<p class="small muted finfo">Finding your location…</p>';
+    const here = await whereAmI();
+    if (!fz.isConnected) return;
+    st.center = here || st.home || null;
+  }
   if (!st.center) {
-    fz.innerHTML = `<div class="card"><b>Where should we look?</b><p class="small muted" style="margin:6px 0 10px">Use your location, or add your home address in your profile.</p>
+    fz.innerHTML = `<div class="card"><b>Where should we look?</b><p class="small muted" style="margin:6px 0 10px">Allow location, or add your home address in your profile.</p>
       <button class="btn small" id="useloc">Use my location</button> <a class="btn small light" href="#/profile/about">Add home address</a></div>`;
-    document.getElementById('useloc').onclick = () => locate(() => nearTab());
+    document.getElementById('useloc').onclick = async () => { const h = await whereAmI(); if (!h) return toast('Location not allowed. You can still use your home address.'); st.pending = h; nearTab(); };
     return;
   }
-  fz.innerHTML = shell(`<p class="small" style="margin:0 0 6px">Near <b>${esc(st.center.label || 'you')}</b></p>`);
+  fz.innerHTML = shell('<p class="small fwhere" id="fz-where"></p>');
   fz.classList.toggle('as-list', st.list);
+  vw.user = false;
+  const where = () => {
+    const el = document.getElementById('fz-where'); if (!el) return;
+    el.innerHTML = vw.user ? 'Prices in the map area. Move or zoom the map to look elsewhere.' : `Within ${NEAR_KM} km of <b>${esc(st.center.label || 'you')}</b>`;
+  };
   const reload = async (force) => {
-    document.getElementById('fz-info').textContent = 'Loading prices…';
-    try {
-      const radius = get(LS.radius, 5);
-      if (force) memo.clear();
-      if (gm?.map) gm.map.setZoom(radius <= 2 ? 14 : radius <= 5 ? 13 : 12);
-      render(await nearby(st.center, radius), st.center);
-    } catch (e) { document.getElementById('fz-info').textContent = e.message; }
-    document.querySelectorAll('.fchips').forEach((c) => c.outerHTML = chipsBar());
+    const seq = ++vw.seq;
+    const info = document.getElementById('fz-info'); if (!info) return;
+    info.textContent = 'Loading prices…';
+    where();
+    if (force) { memo.clear(); gcache.clear(); gsearch.length = 0; }
+    const area = (vw.user && viewArea()) || nearArea(st.center);
+    try { const list = await stationsIn(area); if (seq !== vw.seq) return; render(list, st.center); }
+    catch (e) { if (seq === vw.seq) info.textContent = e.message; }
+    document.querySelectorAll('.fchips').forEach((c) => (c.outerHTML = chipsBar()));
     bindChips(reload);
   };
-  try { await mapIn(document.getElementById('fz-map'), st.center, 13); meMarker(st.center); } catch { document.getElementById('fz-map').innerHTML = '<p class="muted center" style="padding-top:40%">Map unavailable</p>'; }
-  document.getElementById('fz-loc').onclick = () => locate(async () => { gm?.map.panTo(st.center); meMarker(st.center); reload(); });
+  try {
+    await mapIn(document.getElementById('fz-map'), st.center, 13);
+    fitAround(st.center);
+    meMarker(st.center.here ? st.center : null);
+    watchView(() => reload());
+  } catch { document.getElementById('fz-map').innerHTML = '<p class="muted center" style="padding-top:40%">Map unavailable</p>'; }
+  document.getElementById('fz-loc').onclick = async () => {
+    const h = await whereAmI();
+    if (!h) return toast('Location not allowed. You can still use your home address.');
+    st.center = h; fitAround(h); meMarker(h); reload();
+  };
   bindChips(reload);
   reload();
-
-  function locate(done) {
-    if (!navigator.geolocation) return toast('This browser can’t share your location');
-    navigator.geolocation.getCurrentPosition((p) => { st.center = { lat: p.coords.latitude, lng: p.coords.longitude, label: 'your location' }; done(); },
-      () => toast('Location not allowed. You can still use your home address.'), { timeout: 10000, maximumAge: 60000 });
-  }
 }
 
 // ---------- route ----------
@@ -444,19 +512,41 @@ async function routeTab() {
     let route;
     try { route = await computeRoute(st.points); } catch (e) { document.getElementById('fz-info').textContent = e.message; return; }
     st.route = route;
+    st.routeView = 'route'; // 'route': stations along the route · 'here': every station in the map area (after ➤)
     const reload = async (force) => {
-      document.getElementById('fz-info').textContent = 'Finding stations along the route…';
-      if (force) memo.clear();
-      try { render(await alongRoute(route, st.corridor), null); } catch (e) { document.getElementById('fz-info').textContent = e.message; }
+      const seq = ++vw.seq;
+      const info = document.getElementById('fz-info'); if (!info) return;
+      if (force) { memo.clear(); gcache.clear(); gsearch.length = 0; }
+      try {
+        if (st.routeView === 'here') {
+          info.textContent = 'Loading prices…';
+          const list = await stationsIn((vw.user && viewArea()) || nearArea(st.me));
+          if (seq !== vw.seq) return;
+          render(list, st.me);
+          info.innerHTML = `Around you, in the map area. ${info.innerHTML}`;
+        } else {
+          info.textContent = 'Finding stations along the route…';
+          const list = await alongRoute(route, st.corridor);
+          if (seq !== vw.seq) return;
+          render(list, null);
+        }
+      } catch (e) { if (seq === vw.seq) info.textContent = e.message; }
       document.querySelectorAll('.fchips').forEach((c) => c.outerHTML = chipsBar());
       bindChips(reload);
     };
     try {
       await mapIn(document.getElementById('fz-map'), route.path[0], 12);
-      const b = new google.maps.LatLngBounds(); route.path.forEach((p) => b.extend(p)); gm.map.fitBounds(b, 40);
+      fitRoute(route.path);
       gm.line = new google.maps.Polyline({ map: gm.map, path: route.path, strokeColor: '#5B2BE0', strokeOpacity: 0.85, strokeWeight: 5 });
+      watchView(() => { if (st.routeView === 'here') reload(); });
+      whereAmI().then((h) => { if (h && gm) { st.me = h; meMarker(h); } }); // blue dot for where you are now
     } catch {}
-    document.getElementById('fz-loc').remove();
+    // ➤ jumps to where you are and shows every price around you (the route stays drawn); ↺ Whole route goes back.
+    document.getElementById('fz-loc').onclick = async () => {
+      const h = await whereAmI();
+      if (!h) return toast('Location not allowed');
+      st.me = h; meMarker(h); st.routeView = 'here'; fitAround(h); reload();
+    };
     res.insertAdjacentHTML('afterbegin', `<p class="small" style="margin:12px 0 6px">${route.km.toFixed(1)} km · about ${route.mins} min drive
       <button class="btn small light" id="saveroute" style="margin-left:8px">★ Save route</button></p>`);
     document.getElementById('saveroute').onclick = () => saveRoute();
@@ -495,7 +585,7 @@ function savedTab() {
     ${st.routes.length ? st.routes.map((r, i) => `<div class="card srow"><div><b>${esc(r.name)}</b><small>${r.points.map((p) => esc(p.label.split(',')[0])).join(' → ')}</small></div>
       <div class="row" style="gap:6px"><button class="btn small" data-route="${i}">Show prices</button><button class="btn small danger" data-delr="${i}" aria-label="Delete route">✕</button></div></div>`).join('')
       : '<p class="small muted">No saved routes yet. Plan one in Route and tap ★ Save route.</p>'}`;
-  fz.querySelectorAll('[data-near]').forEach((b) => (b.onclick = () => { const p = st.places[Number(b.dataset.near)]; st.center = { lat: p.lat, lng: p.lng, label: p.name }; window.fwGo('#/fuel?tab=near', { replace: true }); }));
+  fz.querySelectorAll('[data-near]').forEach((b) => (b.onclick = () => { const p = st.places[Number(b.dataset.near)]; st.pending = { lat: p.lat, lng: p.lng, label: p.name }; window.fwGo('#/fuel?tab=near', { replace: true }); }));
   fz.querySelectorAll('[data-from]').forEach((b) => (b.onclick = () => { const p = st.places[Number(b.dataset.from)]; st.points = [{ label: p.name, lat: p.lat, lng: p.lng }, { label: '' }]; window.fwGo('#/fuel?tab=route', { replace: true }); }));
   fz.querySelectorAll('[data-route]').forEach((b) => (b.onclick = () => { st.points = st.routes[Number(b.dataset.route)].points.map((p) => ({ ...p })); st.autoGo = true; window.fwGo('#/fuel?tab=route', { replace: true }); }));
   fz.querySelectorAll('[data-delr]').forEach((b) => (b.onclick = async () => {
