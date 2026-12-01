@@ -34,7 +34,7 @@ const CSS = `
 .mgroup .gopts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .mgroup .gopt { position: relative; border: 1px solid var(--line); border-radius: 12px; padding: 8px; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .mgroup .gopt:has(input:checked) { border-color: var(--pine); box-shadow: 0 0 0 1px var(--pine); }
-.mgroup .gopt input { position: absolute; top: 8px; right: 8px; width: 20px; height: 20px; accent-color: var(--pine); margin: 0; }
+.mgroup .gopt input { border-radius: 50%; position: absolute; top: 8px; right: 8px; width: 20px; height: 20px; accent-color: var(--pine); margin: 0; }
 .mgroup .gopt .mhead { margin: 0; font-size: 11.5px; gap: 2px; flex-direction: column; align-items: flex-start; }
 .mgroup .gopt .pair { grid-template-columns: 1fr; }
 .mgroup .hubrow { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
@@ -52,8 +52,10 @@ const storesOf = (m) => [m.a_retailer, m.b_retailer].sort().join('|');
 
 function img(src, label) {
   const { esc } = ctx;
-  const ph = `<span class="ph">${esc((label || '?').trim()[0] || '?')}</span>`;
-  return src ? `<img src="${esc(src)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.outerHTML='${ph.replace(/'/g, '&#39;')}'">` : ph;
+  // Only a letter or digit goes into the fallback, so it can sit safely inside the onerror attribute.
+  const ch = ((label || '').match(/[A-Za-z0-9]/) || ['?'])[0];
+  const ph = `<span class="ph">${ch}</span>`;
+  return src ? `<img src="${esc(src)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.outerHTML='<span class=ph>${ch}</span>'">` : ph;
 }
 function side(m, k, row = false) {
   const { esc, RET, money } = ctx;
@@ -136,10 +138,10 @@ function group(g) {
   const hub = hubOf(g);
   const k = (m) => (m.a_id === hub ? 'a' : 'b'), o = (m) => (k(m) === 'a' ? 'b' : 'a');
   return `<div class="card mgroup" data-group="${g.map((m) => m.id).join(',')}">
-    <div class="mhead small"><b>${g.length} possible twins for one product</b><span class="muted">· pick the one that is the same</span></div>
+    <div class="mhead small"><b>${g.length} possible twins for one product</b><span class="muted">· tick every one that is the same (one per store)</span></div>
     ${hub ? `<div class="hubrow">${side(g[0], k(g[0]), true)}</div>` : ''}
-    <div class="gopts">${g.map((m) => `<label class="gopt"><input type="radio" name="g${esc(g[0].id)}" value="${m.id}"><div class="mhead">${facts(m)}</div>${hub ? side(m, o(m)) : `<div class="pair">${side(m, 'a', true)}${side(m, 'b', true)}</div>`}</label>`).join('')}</div>
-    <div class="acts"><button class="btn small danger" data-gnone>All different</button><button class="btn small" data-gpick>Chosen one is the same · rest different</button></div></div>`;
+    <div class="gopts">${g.map((m) => `<label class="gopt"><input type="checkbox" data-pick="${m.id}" data-store="${esc(m[`${o(m)}_retailer`])}"><div class="mhead">${facts(m)}</div>${hub ? side(m, o(m)) : `<div class="pair">${side(m, 'a', true)}${side(m, 'b', true)}</div>`}</label>`).join('')}</div>
+    <div class="acts"><button class="btn small danger" data-gnone>All different</button><button class="btn small" data-gpick>Ticked are the same · rest different</button></div></div>`;
 }
 
 async function decide(approve, reject, { confirm = true } = {}) {
@@ -192,10 +194,14 @@ function wire(singles) {
   app.querySelectorAll('[data-group]').forEach((g) => {
     const ids = g.dataset.group.split(',').map(Number);
     $('[data-gnone]', g).onclick = () => decide([], ids);
+    // One twin per store: ticking one unticks the other option from the same store.
+    g.querySelectorAll('[data-pick]').forEach((c) => (c.onchange = () => {
+      if (c.checked) g.querySelectorAll(`[data-pick][data-store="${c.dataset.store}"]`).forEach((x) => { if (x !== c) x.checked = false; });
+    }));
     $('[data-gpick]', g).onclick = () => {
-      const pick = Number($('input[type=radio]:checked', g)?.value);
-      if (!pick) { toast('Choose the one that is the same product first'); return; }
-      decide([pick], ids.filter((x) => x !== pick));
+      const picks = [...g.querySelectorAll('[data-pick]:checked')].map((c) => Number(c.dataset.pick));
+      if (!picks.length) { toast('Tick the ones that are the same product first'); return; }
+      decide(picks, ids.filter((x) => !picks.includes(x)));
     };
   });
   app.querySelectorAll('[data-big]').forEach((p) => (p.onclick = () => {

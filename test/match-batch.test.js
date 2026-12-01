@@ -65,3 +65,25 @@ test('batch: approve and reject many, skip conflicts and reports, undo the last 
   assert.equal((await admin('/api/admin/matches')).lastBatch, null);
   assert.equal((await admin('/api/admin/matches/undo', {})).status, 404);
 });
+
+test('batch: one product can gain twins at two stores at once (ALDI ↔ Coles and ALDI ↔ Woolworths)', async () => {
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'fw-batch2-')), 't.db');
+  migrate(file);
+  const env = { DB: makeD1(file), INVITE_CODE: 'beta', ADMIN_CODE: 'admin', SESSION_SECRET: 's' };
+  const now = new Date().toISOString();
+  const prod = (id, r, canon) => env.DB.raw.prepare("INSERT INTO retailer_product (id, retailer, retailer_product_id, name, brand, cur_price_cents, cur_captured_at, canonical_product_id, match_method) VALUES (?, ?, ?, 'Red Bull Energy Drink 4x250ml', 'Red Bull', 100, ?, ?, 'rule')").run(id, r, id, now, canon);
+  // Coles and Woolworths already linked to each other; ALDI on its own.
+  prod('aldi:1', 'aldi', 'c:aldi:1'); prod('coles:1', 'coles', 'c:coles:1'); prod('woolworths:1', 'woolworths', 'c:coles:1');
+  const cand = (a, b) => Number(env.DB.raw.prepare("INSERT INTO match_candidate (product_a, product_b, score, status, created_at) VALUES (?, ?, 0.8, 'pending', ?)").run(a, b, now).lastInsertRowid);
+  const c1 = cand('aldi:1', 'coles:1'), c2 = cand('aldi:1', 'woolworths:1');
+  const res = await handle(new Request('http://x/api/login', { method: 'POST', body: JSON.stringify({ name: 'Boss', code: 'admin' }) }), env);
+  const cookie = res.headers.get('Set-Cookie').split(';')[0];
+  const admin = async (p, body) => { const r = await handle(new Request(`http://x${p}`, { method: body ? 'POST' : 'GET', headers: { Cookie: cookie }, body: body ? JSON.stringify(body) : undefined }), env); return { status: r.status, ...(await r.json()) }; };
+  const r = await admin('/api/admin/matches/batch', { approve: [c1, c2] });
+  assert.equal(r.approved, 2); assert.equal(r.skipped.length, 0);
+  const canon = (id) => env.DB.raw.prepare('SELECT canonical_product_id AS c FROM retailer_product WHERE id = ?').get(id).c;
+  assert.equal(canon('aldi:1'), canon('coles:1'));
+  assert.equal(canon('woolworths:1'), canon('coles:1'), 'Coles ↔ Woolworths link kept');
+  await admin('/api/admin/matches/undo', {});
+  assert.equal(canon('aldi:1'), 'c:aldi:1'); assert.equal(canon('coles:1'), 'c:coles:1'); assert.equal(canon('woolworths:1'), 'c:coles:1');
+});

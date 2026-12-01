@@ -1793,30 +1793,36 @@ route('POST', '/api/admin/matches/batch', async ({ env, user, request }) => {
   const pids = [...new Set([...toApprove, ...toReject].flatMap((c) => [c.product_a, c.product_b]))];
   const prods = await selectIn(env, 'SELECT id, retailer, name, canonical_product_id, match_method, match_confidence FROM retailer_product WHERE id IN', pids);
   const canons = [...new Set(prods.map((p) => p.canonical_product_id).filter(Boolean))];
-  const linked = await selectIn(env, 'SELECT id, retailer, canonical_product_id FROM retailer_product WHERE canonical_product_id IN', canons);
+  const linked = await selectIn(env, 'SELECT id, retailer, canonical_product_id, match_method, match_confidence FROM retailer_product WHERE canonical_product_id IN', canons);
+  const L = new Map(linked.map((p) => [p.id, p]));
   const P = new Map(prods.map((p) => [p.id, p]));
   const canonOf = new Map(linked.map((p) => [p.id, p.canonical_product_id]));
   const retailerOf = new Map(linked.map((p) => [p.id, p.retailer]));
   for (const p of prods) { canonOf.set(p.id, p.canonical_product_id); retailerOf.set(p.id, p.retailer); }
   const members = (canon) => [...canonOf].filter(([, c]) => c === canon).map(([id]) => id);
   const before = new Map(); // product id -> its link before this batch
-  const touch = (id) => { if (!before.has(id)) { const p = P.get(id); before.set(id, { id, canonical_product_id: p.canonical_product_id, match_method: p.match_method, match_confidence: p.match_confidence }); } };
+  const touch = (id) => { if (!before.has(id)) { const p = P.get(id) || L.get(id); before.set(id, { id, canonical_product_id: p.canonical_product_id, match_method: p.match_method, match_confidence: p.match_confidence }); } };
   const batchId = uid(), now = nowIso();
   const stmts = [], decided = [];
-  const used = new Set();
   for (const c of toApprove) {
     if (!P.has(c.product_a) || !P.has(c.product_b)) { skipped.push({ id: c.id, why: 'product gone' }); continue; }
-    if (used.has(c.product_a) || used.has(c.product_b)) { skipped.push({ id: c.id, why: 'another pair in this batch uses one of these products' }); continue; }
+    // Same product = the two products' groups become one. Allowed only when no store would then have
+    // two products in it (each product keeps at most one twin per store). One product can therefore
+    // gain twins at several stores in one batch (ALDI ↔ Coles and ALDI ↔ Woolworths).
     const canon = canonOf.get(c.product_a) || `c:${c.product_a}`;
-    // Either product already has its twin in the other one's store: linking would break or double that link.
-    const ra = retailerOf.get(c.product_a), rb = retailerOf.get(c.product_b);
-    const twinB = members(canon).some((id) => id !== c.product_b && retailerOf.get(id) === rb);
-    const twinA = canonOf.get(c.product_b) && members(canonOf.get(c.product_b)).some((id) => id !== c.product_a && retailerOf.get(id) === ra);
-    if (twinB || twinA) { skipped.push({ id: c.id, why: `already linked to another ${twinB ? rb : ra} product` }); continue; }
-    used.add(c.product_a); used.add(c.product_b);
-    touch(c.product_a); touch(c.product_b);
-    canonOf.set(c.product_a, canon); canonOf.set(c.product_b, canon);
-    stmts.push(env.DB.prepare("UPDATE retailer_product SET canonical_product_id = ?, match_method = 'manual', match_confidence = 1 WHERE id IN (?, ?)").bind(canon, c.product_a, c.product_b));
+    const groupA = canonOf.get(c.product_a) ? members(canon) : [c.product_a];
+    const groupB = canonOf.get(c.product_b) ? members(canonOf.get(c.product_b)) : [c.product_b];
+    if (groupA.includes(c.product_b)) { // already linked through another pair: just record the decision
+      stmts.push(env.DB.prepare("UPDATE match_candidate SET status = 'approved', decided_by = ?, decided_at = ?, batch_id = ? WHERE id = ? AND status = 'pending'").bind(user.id, now, batchId, c.id));
+      decided.push({ id: c.id, status: 'pending' });
+      continue;
+    }
+    const storesA = new Set(groupA.map((id) => retailerOf.get(id)));
+    const clash = groupB.map((id) => retailerOf.get(id)).find((r) => storesA.has(r));
+    if (clash) { skipped.push({ id: c.id, why: `already linked to another ${clash} product` }); continue; }
+    const moved = [...new Set([c.product_a, ...groupB])];
+    for (const id of moved) { touch(id); canonOf.set(id, canon); }
+    stmts.push(...moved.map((id) => env.DB.prepare("UPDATE retailer_product SET canonical_product_id = ?, match_method = 'manual', match_confidence = 1 WHERE id = ?").bind(canon, id)));
     stmts.push(env.DB.prepare("UPDATE match_candidate SET status = 'approved', decided_by = ?, decided_at = ?, batch_id = ? WHERE id = ? AND status = 'pending'").bind(user.id, now, batchId, c.id));
     decided.push({ id: c.id, status: 'pending' });
   }
