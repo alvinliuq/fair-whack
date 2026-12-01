@@ -1115,7 +1115,14 @@ async function myListId(env, userId) {
 /** Fixed categories, then the person's own (oldest first). */
 async function listCategories(env, userId) {
   const own = (await env.DB.prepare('SELECT id, name FROM list_categories WHERE user_id = ? ORDER BY COALESCE(sort_order, 1000000), created_at').bind(userId).all()).results;
-  return [...LIST_CATS.map((name) => ({ name, fixed: true })), ...own.map((c) => ({ id: c.id, name: c.name }))];
+  const all = [...LIST_CATS.map((name) => ({ key: name, name, fixed: true })), ...own.map((c) => ({ key: `c:${c.id}`, id: c.id, name: c.name }))];
+  // The person's own order; anything not in it yet (a category added since) goes at the end.
+  const row = await env.DB.prepare('SELECT keys FROM list_cat_order WHERE user_id = ?').bind(userId).first();
+  let keys = [];
+  try { keys = row ? JSON.parse(row.keys) : []; } catch {}
+  if (!keys.length) return all;
+  const pos = new Map(keys.map((k, i) => [k, i]));
+  return [...all.filter((c) => pos.has(c.key)).sort((x, y) => pos.get(x.key) - pos.get(y.key)), ...all.filter((c) => !pos.has(c.key))];
 }
 /** A category sent by the app: a fixed one or one of the person's own; anything else = worked out from the product. */
 async function cleanCategory(env, userId, raw) {
@@ -1212,6 +1219,16 @@ route('POST', '/api/list-categories', async ({ env, user, request }) => {
   const id = uid();
   await env.DB.prepare('INSERT INTO list_categories (id, user_id, name, sort_order, created_at) VALUES (?, ?, ?, ?, ?)').bind(id, user.id, name, n.c + 1, nowIso()).run();
   return json({ id, name });
+});
+/** Put categories in order: keys as listCategories gives them. */
+route('PUT', '/api/list-categories/order', async ({ env, user, request }) => {
+  const keys = (await body(request)).keys;
+  if (!Array.isArray(keys)) throw new HttpError(400, 'keys required');
+  const known = new Set((await listCategories(env, user.id)).map((c) => c.key));
+  const clean = [...new Set(keys.map(String))].filter((k) => known.has(k));
+  await env.DB.prepare(`INSERT INTO list_cat_order (user_id, keys, updated_at) VALUES (?, ?, ?)
+      ON CONFLICT(user_id) DO UPDATE SET keys = excluded.keys, updated_at = excluded.updated_at`).bind(user.id, JSON.stringify(clean), nowIso()).run();
+  return json({ ok: true });
 });
 // Renaming moves its items with it.
 route('PATCH', '/api/list-categories/:id', async ({ env, user, request, params }) => {
@@ -1654,6 +1671,7 @@ route('POST', '/api/admin/users', async ({ env, user, request }) => {
       db.prepare('DELETE FROM list_items WHERE list_id IN (SELECT id FROM lists WHERE user_id = ?)').bind(src.id),
       db.prepare('DELETE FROM lists WHERE user_id = ?').bind(src.id),
       db.prepare('DELETE FROM list_categories WHERE user_id = ?').bind(src.id),
+      db.prepare('DELETE FROM list_cat_order WHERE user_id = ?').bind(src.id),
       db.prepare('DELETE FROM push_subs WHERE user_id = ?').bind(src.id),
       db.prepare('DELETE FROM push_log WHERE user_id = ?').bind(src.id),
       db.prepare('DELETE FROM search_history WHERE user_id = ?').bind(src.id),
@@ -1684,6 +1702,7 @@ route('POST', '/api/admin/users', async ({ env, user, request }) => {
     db.prepare(`UPDATE list_categories SET user_id = ?, sort_order = 1000 + COALESCE(sort_order, 0) WHERE user_id = ?
         AND lower(name) NOT IN (SELECT lower(name) FROM list_categories WHERE user_id = ?)`).bind(dst.id, src.id, dst.id),
     db.prepare('DELETE FROM list_categories WHERE user_id = ?').bind(src.id),
+    db.prepare('DELETE FROM list_cat_order WHERE user_id = ?').bind(src.id),
   ];
   stmts.push(
     db.prepare('UPDATE push_subs SET user_id = ? WHERE user_id = ?').bind(dst.id, src.id),

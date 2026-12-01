@@ -1136,7 +1136,7 @@ function bindCatPicker(s) {
   const make = async () => {
     try {
       const c = await api('/api/list-categories', { method: 'POST', body: { name: $('#newname', s).value } });
-      state.listCats = [...(state.listCats || []), c];
+      state.listCats = [...(state.listCats || []), { ...c, key: `c:${c.id}` }];
       $('#newcat', s).insertAdjacentHTML('beforebegin', `<button type="button" class="chip" data-cat="${esc(c.name)}">${esc(c.name)}</button>`);
       pick(c.name); $('#newname', s).value = ''; $('#newrow', s).hidden = true;
     } catch (err) { $('#e', s).textContent = err.message; }
@@ -1313,29 +1313,55 @@ views.lists = async () => {
 };
 const HEART_KEY = '<span class="hkey"><span class="hk alert sm">' + HEART + BELL + '</span> alerts on · <span class="hk quiet sm">' + HEART + '</span> no alerts</span>';
 
-/** Categories: the built-in ones, and the person's own (add, rename, remove). */
+/** Categories: one list in the order used everywhere. Hold ≡ and drag to move; your own ones can be renamed or removed. */
+const PEN = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>';
 function categorySheet(onDone) {
   let changed = false;
-  sheet(`<h3>Categories</h3><p class="small muted" style="margin-top:-4px">Pick a category when you add something to My List, or change it any time from its ♡.</p>
-    <div id="catrows"></div>
+  sheet(`<h3>Categories</h3><p class="small muted" style="margin-top:-4px">Hold ≡ and drag to set the order on My List and Home.</p>
+    <div class="card list-rows reorder cat-order" id="catrows"></div>
     <div class="newcat-row"><input id="newname" maxlength="30" placeholder="New category, e.g. Weekly shop" aria-label="New category name"><button type="button" class="btn small" id="newok">Add</button></div>
     <div class="err" id="e"></div><button class="btn block" id="ok">Done</button>`, (s, close) => {
-    const own = () => (state.listCats || []).filter((c) => !c.fixed);
+    const box = $('#catrows', s);
+    const cats = () => state.listCats || [];
+    const err = (x) => { $('#e', s).textContent = x ? x.message : ''; };
     const draw = () => {
-      $('#catrows', s).innerHTML = `<p class="cat-lbl">Your categories</p>
-        ${own().length ? `<div class="card list-rows cat-rows">${own().map((c) => `<div class="r" data-id="${esc(c.id)}"><span class="n"><b>${esc(c.name)}</b></span>
-          <button type="button" class="btn small light" data-ren="${esc(c.id)}">Rename</button><button type="button" class="btn small danger" data-del="${esc(c.id)}">Remove</button></div>`).join('')}</div>`
-          : '<p class="small muted" style="margin:0 0 10px">None yet. Add one below.</p>'}
-        <p class="cat-lbl">Built in</p><div class="chips wrap fixed-cats">${(state.listCats || []).filter((c) => c.fixed).map((c) => `<span class="chip">${esc(c.name)}</span>`).join('')}</div>`;
+      box.innerHTML = cats().map((c, i) => `<div class="r ro-row" data-i="${i}"><span class="grip" aria-hidden="true">≡</span><span class="n"><b>${esc(c.name)}</b>${c.fixed ? '' : ' <span class="own-tag">Yours</span>'}</span>
+        ${c.fixed ? '' : `<button type="button" class="ic-btn" data-ren="${i}" aria-label="Rename ${esc(c.name)}">${PEN}</button><button type="button" class="ic-btn" data-del="${i}" aria-label="Remove ${esc(c.name)}">✕</button>`}</div>`).join('');
     };
     draw();
-    const err = (e) => { $('#e', s).textContent = e.message; };
-    $('#catrows', s).onclick = (e) => {
+    const saveOrder = async () => {
+      try { await api('/api/list-categories/order', { method: 'PUT', body: { keys: cats().map((c) => c.key) } }); changed = true; } catch (x) { err(x); }
+    };
+    // Drag a row (not its buttons), touch and mouse.
+    let drag = null;
+    box.addEventListener('pointerdown', (e) => {
+      const row = e.target.closest('.ro-row');
+      if (!row || e.target.closest('button, input')) return;
+      e.preventDefault();
+      drag = { from: +row.dataset.i, row, y0: e.clientY, h: row.offsetHeight };
+      row.classList.add('dragging');
+      row.setPointerCapture(e.pointerId);
+    });
+    box.addEventListener('pointermove', (e) => {
+      if (!drag) return;
+      const dy = e.clientY - drag.y0;
+      drag.row.style.transform = `translateY(${dy}px)`;
+      drag.to = Math.max(0, Math.min(cats().length - 1, drag.from + Math.round(dy / drag.h)));
+    });
+    const end = () => {
+      if (!drag) return;
+      const { from, to = from } = drag; drag = null;
+      if (from !== to) { const list = [...cats()]; const [x] = list.splice(from, 1); list.splice(to, 0, x); state.listCats = list; saveOrder(); }
+      draw();
+    };
+    box.addEventListener('pointerup', end);
+    box.addEventListener('pointercancel', end);
+    box.addEventListener('click', (e) => {
       const ren = e.target.closest('[data-ren]'); const del = e.target.closest('[data-del]');
-      const c = own().find((x) => x.id === (ren || del)?.dataset.ren || x.id === (ren || del)?.dataset.del);
-      if (!c) return;
-      const row = s.querySelector(`.r[data-id="${CSS.escape(c.id)}"]`);
-      $('#e', s).textContent = '';
+      if (!ren && !del) return;
+      const c = cats()[+(ren || del).dataset[ren ? 'ren' : 'del']];
+      const row = (ren || del).closest('.ro-row');
+      err();
       if (ren) {
         row.innerHTML = `<input class="ren-in" maxlength="30" value="${esc(c.name)}" aria-label="New name"><button type="button" class="btn small light" data-x>Cancel</button><button type="button" class="btn small" data-save>Save</button>`;
         const inp = row.querySelector('input'); inp.focus(); inp.select();
@@ -1350,12 +1376,12 @@ function categorySheet(onDone) {
           <div class="row"><button class="btn light" data-x style="flex:1">Keep it</button><button class="btn danger-solid" data-yes style="flex:1">Remove</button></div></div>`;
         row.querySelector('[data-x]').onclick = draw;
         row.querySelector('[data-yes]').onclick = async () => {
-          try { await api(`/api/list-categories/${c.id}`, { method: 'DELETE' }); state.listCats = state.listCats.filter((x) => x.id !== c.id); state.listCatSel = (state.listCatSel || []).filter((x) => x !== c.name); changed = true; draw(); } catch (x) { err(x); }
+          try { await api(`/api/list-categories/${c.id}`, { method: 'DELETE' }); state.listCats = cats().filter((x) => x.key !== c.key); state.listCatSel = (state.listCatSel || []).filter((x) => x !== c.name); changed = true; draw(); } catch (x) { err(x); }
         };
       }
-    };
+    });
     const add = async () => {
-      try { const c = await api('/api/list-categories', { method: 'POST', body: { name: $('#newname', s).value } }); state.listCats = [...state.listCats, c]; $('#newname', s).value = ''; $('#e', s).textContent = ''; changed = true; draw(); } catch (x) { err(x); }
+      try { const c = await api('/api/list-categories', { method: 'POST', body: { name: $('#newname', s).value } }); state.listCats = [...cats(), { ...c, key: `c:${c.id}` }]; $('#newname', s).value = ''; err(); changed = true; draw(); box.lastElementChild?.scrollIntoView({ block: 'nearest' }); } catch (x) { err(x); }
     };
     $('#newok', s).onclick = add;
     $('#newname', s).onkeydown = (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); add(); } };

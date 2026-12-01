@@ -109,3 +109,21 @@ test('Home digest carries each special’s list category', async () => {
   assert.equal(d.byStore[0].listCat, 'Pets');
   assert.ok(d.categories.length >= 9);
 });
+
+test('category order: saved per person, new categories keep their usual place, used by the list', async () => {
+  const { person } = setup();
+  const me = await person('Ord');
+  const own = await me('/api/list-categories', { name: 'Weekly' });
+  const keys = (await me('/api/lists')).categories.map((c) => c.key);
+  assert.equal(keys.at(-1), `c:${own.id}`);
+  const wanted = [`c:${own.id}`, 'Pets', ...keys.filter((k) => k !== `c:${own.id}` && k !== 'Pets')];
+  assert.equal((await me('/api/list-categories/order', { keys: [...wanted, 'nope'] }, 'PUT')).ok, true);
+  assert.deepEqual((await me('/api/lists')).categories.map((c) => c.key), wanted);
+  const two = await me('/api/list-categories', { name: 'Party' });
+  const after = (await me('/api/saved')).categories.map((c) => c.key);
+  assert.deepEqual(after, [...wanted, `c:${two.id}`], 'a new one goes at the end');
+  await me(`/api/list-categories/${own.id}`, null, 'DELETE');
+  assert.equal((await me('/api/digest')).categories[0].name, 'Pets');
+  const other = await person('Other');
+  assert.equal((await other('/api/lists')).categories[0].name, 'Fresh Food', 'nobody else is affected');
+});
