@@ -423,7 +423,7 @@ export async function campaignEditor(id) {
   };
   f.onsubmit = async (e) => {
     e.preventDefault();
-    try { const nid = await save(); toast('Saved'); if (!c.id) window.fwGo(`#/admincampaign/${nid}`); else campaignEditor(nid); } catch (err) { $('#cerr').textContent = err.message; }
+    try { await save(); toast('Saved'); window.fwBack(); } catch (err) { $('#cerr').textContent = err.message; }
   };
   f.querySelectorAll('[data-st]').forEach((b) => (b.onclick = async () => {
     try {
