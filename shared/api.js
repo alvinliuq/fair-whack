@@ -1,5 +1,6 @@
 // Fair Whack API — Cloudflare Pages Function (single router).
-// Bindings: env.DB (D1), env.AI (Workers AI, photo search). Secrets: INVITE_CODE, ADMIN_CODE, SESSION_SECRET, VAPID_PUBLIC_KEY, DESIGN_CODE (optional), SERPAPI_KEY (Google Shopping comparison, optional).
+// Bindings: env.DB (D1), env.AI (Workers AI, photo search). Secrets: INVITE_CODE, ADMIN_CODE, SESSION_SECRET, VAPID_PUBLIC_KEY, DESIGN_CODE (optional), SERPAPI_KEY (Google Shopping comparison, optional),
+// SERVO_SAVER_CONSUMER_ID (Servo Saver fuel prices, optional; set in the Cloudflare dashboard).
 import { TOP, TOP_GROUPS, groupOf, profileVector, similarity, rankTop } from './home.js';
 import {
   parseSize, unitPriceCents, unitBasisFor, parseUses, familyKey, comparableGroup, mapCategory,
@@ -13,6 +14,7 @@ import { webQuery, webQueryLoose, sameOnline, storeKey, ourRetailer, WEB_MIN } f
 import { RETAILER_INFO } from './retailers.js';
 import { notify } from './push.js';
 import { registerBrandRoutes } from './brands-api.js';
+import * as servo from './servo.js';
 
 const FRESH_DAYS = 8;
 const ACTIVE_STAMP_MS = 3600000; // "last active" is refreshed at most once an hour per tester
@@ -292,6 +294,23 @@ route('DELETE', '/api/household/:section', async ({ env, user, params }) => {
       ON CONFLICT(user_id) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at`).bind(user.id, JSON.stringify(data), nowIso()).run();
   return json({ ok: true, answers: householdAnswers(user, data) });
 });
+
+// ----- Servo Saver fuel prices (shared/servo.js) -----
+// Stations in a map box: ?s=&w=&n=&e= (degrees). Free to call (our own copy), so no allowance is counted.
+route('GET', '/api/fuel/servo', async ({ env, url, waitUntil }) => {
+  const q = (k) => Number(url.searchParams.get(k));
+  const b = { s: q('s'), w: q('w'), n: q('n'), e: q('e') };
+  if (![b.s, b.w, b.n, b.e].every(Number.isFinite) || b.s > b.n || b.w > b.e || b.n - b.s > 8 || b.e - b.w > 12) throw new HttpError(400, 'Bad map area');
+  const f = await servo.ensureFresh(env, waitUntil);
+  if (!f.configured) return json({ configured: false, stations: [] });
+  const st = await servo.status(env);
+  return json({ configured: true, updatedAt: st.okAt, attribution: servo.SERVO_ATTRIBUTION, stations: await servo.inBox(env, b) });
+});
+route('GET', '/api/fuel/servo/status', async ({ env }) => json(await servo.status(env)), { admin: true });
+route('POST', '/api/fuel/servo/refresh', async ({ env }) => {
+  const r = await servo.ensureFresh(env, null, { force: true });
+  return json({ ...r, ...(await servo.status(env)) });
+}, { admin: true });
 
 // ----- Google fuel search allowance (FW2.0c) -----
 // Fuel prices come from Google Places "Enterprise + Atmosphere" searches: 1,000 free a month, then about US$40 per 1,000.
@@ -1772,7 +1791,8 @@ registerBrandRoutes({ route, json, HttpError, body, nowIso, uid, selectIn, COLS,
   ensureSocial, notify, readSession, CATEGORY_LIST });
 
 // ---------- entry ----------
-export async function handle(request, env) {
+export async function handle(request, env, ctx) {
+  const waitUntil = ctx?.waitUntil ? (p) => ctx.waitUntil(p) : null;
   const url = new URL(request.url);
   const r = routes.find((x) => x.method === request.method && x.re.test(url.pathname));
   if (!r) return err(404, 'Not found');
@@ -1793,7 +1813,7 @@ export async function handle(request, env) {
         await env.DB.prepare('UPDATE users SET last_active_at = ? WHERE id = ?').bind(nowIso(), id).run().catch(() => {});
       }
     }
-    return await r.handler({ request, env, url, params, user });
+    return await r.handler({ request, env, url, params, user, waitUntil });
   } catch (e) {
     if (e instanceof HttpError) return err(e.status, e.message);
     console.error(e);

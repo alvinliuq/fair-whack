@@ -1,6 +1,8 @@
-// FW2.0c Fuel: prices near you and along a route, on a Google map. Prices come from Google Places (fuelOptions).
+// FW2.0c Fuel: prices near you and along a route, on a Google map. Prices come from Google Places (fuelOptions),
+// filled in with Servo Saver (Service Victoria, about a day old) for stations and fuels Google doesn't have.
 // Places content is used live and kept only in memory for a few minutes (Google terms: no storing).
 import { MAPS_KEY, loadPlaces, attachAutocomplete } from './maps.js?v=2';
+import { merge, fromServo, boxAround, SERVO_ATTRIBUTION } from './servo-merge.js?v=1';
 
 let ctx; // { api, esc, toast, app, state, sheet }
 export function init(c) { ctx = c; }
@@ -52,10 +54,39 @@ function toStation(p) {
   const [brand, , color] = brandOf(name);
   return { id: p.id, name, addr: p.formattedAddress || '', loc, prices, brand, color };
 }
+/** Servo Saver stations in a box, from our own copy on the server (free, no allowance). Never throws. */
+async function servoIn(box) {
+  const key = `s:${[box.s, box.w, box.n, box.e].map((x) => x.toFixed(2)).join(',')}`;
+  const hit = memo.get(key);
+  if (hit && Date.now() - hit.at < MEMO_MS) return hit.places;
+  try {
+    const d = await ctx.api(`/api/fuel/servo?s=${box.s.toFixed(4)}&w=${box.w.toFixed(4)}&n=${box.n.toFixed(4)}&e=${box.e.toFixed(4)}`);
+    const places = (d.stations || []).map((r) => fromServo(r, brandOf));
+    memo.set(key, { at: Date.now(), places });
+    return places;
+  } catch { return []; }
+}
+/** Google first; if Google can't be used (allowance used up, Maps failed), Servo Saver alone still answers. */
+async function combined(googleJob, servoJob) {
+  const [g, sv] = await Promise.allSettled([googleJob(), servoJob]);
+  const servo = sv.status === 'fulfilled' ? sv.value : [];
+  st.note = '';
+  if (g.status === 'rejected') {
+    if (!servo.length) throw g.reason;
+    st.note = `Google prices unavailable (${g.reason?.message || 'error'}). Showing Servo Saver prices only.`;
+    return servo;
+  }
+  return merge(g.value, servo);
+}
 async function nearby(center, radiusKm) {
   const key = `n:${center.lat.toFixed(3)},${center.lng.toFixed(3)}`;
   const hit = memo.get(key);
   if (hit && Date.now() - hit.at < MEMO_MS) return hit.places.filter((s) => km(center, s.loc) <= radiusKm + 0.05);
+  const all = await combined(() => googleNearby(center), servoIn(boxAround([center], 10)));
+  memo.set(key, { at: Date.now(), places: all });
+  return all.filter((s) => km(center, s.loc) <= radiusKm + 0.05);
+}
+async function googleNearby(center) {
   const lib = await loadPlaces();
   if (!lib?.Place?.searchNearby) throw new Error('Google Maps didn’t load. Check your connection and try again.');
   // One search returns the 20 nearest stations (each search counts against the free allowance).
@@ -67,9 +98,7 @@ async function nearby(center, radiusKm) {
   })];
   const seen = new Map();
   for (const { places } of res) for (const p of places || []) if (!seen.has(p.id)) seen.set(p.id, toStation(p));
-  const all = [...seen.values()].filter((s) => s.loc);
-  memo.set(key, { at: Date.now(), places: all });
-  return all.filter((s) => km(center, s.loc) <= radiusKm + 0.05);
+  return [...seen.values()].filter((s) => s.loc);
 }
 
 // polyline (Google encoded) → [{lat,lng}]
@@ -107,6 +136,12 @@ async function alongRoute(route, corridorKm) {
   const key = `r:${route.enc.length}:${route.enc.slice(0, 60)}`;
   const hit = memo.get(key);
   if (hit && Date.now() - hit.at < MEMO_MS) return hit.places.filter((s) => s.off <= corridorKm);
+  const all = await combined(() => googleAlong(route, corridorKm), servoIn(boxAround(route.path, 3.2)));
+  for (const s of all) if (s.off == null) s.off = distToPath(s.loc, route.path);
+  memo.set(key, { at: Date.now(), places: all });
+  return all.filter((s) => s.off <= corridorKm);
+}
+async function googleAlong(route, corridorKm) {
   let raw = [];
   await allow(1);
   try {
@@ -133,9 +168,7 @@ async function alongRoute(route, corridorKm) {
   }
   const seen = new Map();
   for (const s of raw) if (s.loc && !seen.has(s.id)) { s.off = distToPath(s.loc, route.path); seen.set(s.id, s); }
-  const all = [...seen.values()];
-  memo.set(key, { at: Date.now(), places: all });
-  return all.filter((s) => s.off <= corridorKm);
+  return [...seen.values()];
 }
 
 // ---------- map ----------
@@ -174,7 +207,13 @@ export async function page(q) {
   app.innerHTML = `<a class="back" href="#/more">‹ More</a><h1>⛽ Fuel</h1>
     <div class="seg wide" role="tablist">${[['near', 'Nearby'], ['route', 'Route'], ['saved', 'Saved']].map(([k, l]) => `<a href="#/fuel?tab=${k}" data-replace class="${st.tab === k ? 'on' : ''}">${l}</a>`).join('')}</div>
     <div id="fz"></div><p class="small muted" id="fquota"></p>`;
-  if (ctx.state.me?.isAdmin) ctx.api('/api/fuel/quota').then((u) => { const el = document.getElementById('fquota'); if (el) el.textContent = `Admin: ${u.usedMonth} of ${u.limits.month} Google fuel searches used this month (free allowance 1,000).`; }).catch(() => {});
+  if (ctx.state.me?.isAdmin) Promise.all([ctx.api('/api/fuel/quota').catch(() => null), ctx.api('/api/fuel/servo/status').catch(() => null)]).then(([u, sv]) => {
+    const el = document.getElementById('fquota'); if (!el) return;
+    const g = u ? `${u.usedMonth} of ${u.limits.month} Google fuel searches used this month (free allowance 1,000).` : '';
+    const s = !sv ? '' : !sv.configured ? ' Servo Saver: key not set (SERVO_SAVER_CONSUMER_ID).'
+      : ` Servo Saver: ${sv.count} stations${sv.okAt ? `, copied ${new Date(sv.okAt).toLocaleString('en-AU', { dateStyle: 'short', timeStyle: 'short' })}` : ', not copied yet'}${sv.error ? `. Last error: ${sv.error}` : ''}.`;
+    el.textContent = `Admin: ${g}${s}`;
+  });
   if (st.tab === 'near') return nearTab();
   if (st.tab === 'route') return routeTab();
   return savedTab();
@@ -210,6 +249,7 @@ function render(stations, center) {
   if (info) info.innerHTML = v.rows.length
     ? `${v.rows.length} station${v.rows.length === 1 ? '' : 's'} with ${esc(FUELS.find((f) => f.k === v.fk).label)} prices${v.lo < v.hi ? ` · cheapest <b>${v.lo.toFixed(1)}</b> · dearest <b>${v.hi.toFixed(1)}</b>` : ` · <b>${v.lo.toFixed(1)}</b>`} ¢/L${ages.length ? ` · prices typically ${ago(ages[Math.floor(ages.length / 2)])}` : ''}`
     : 'No prices for this fuel here. Try another fuel, more brands or a wider area.';
+  if (info && st.note) info.innerHTML += `<br><span class="muted">${esc(st.note)}</span>`;
   // markers
   if (gm) {
     clearMarkers();
@@ -237,11 +277,14 @@ function render(stations, center) {
 function showStation(s) {
   const { esc, sheet } = ctx;
   if (!s) return;
-  const dest = `https://www.google.com/maps/dir/?api=1&destination=${s.loc.lat},${s.loc.lng}&destination_place_id=${encodeURIComponent(s.id)}`;
+  const placeId = s.src === 'servo' ? '' : `&destination_place_id=${encodeURIComponent(s.id)}`;
+  const dest = `https://www.google.com/maps/dir/?api=1&destination=${s.loc.lat},${s.loc.lng}${placeId}`;
+  const srcs = new Set(FUELS.filter((f) => s.prices[f.k]).map((f) => s.prices[f.k].src));
   sheet(`<h3>${esc(s.name)}</h3><p class="small muted" style="margin:-4px 0 10px">${esc(s.addr)}</p>
-    ${FUELS.filter((f) => s.prices[f.k]).map((f) => `<div class="row" style="justify-content:space-between;padding:6px 0;border-top:1px solid var(--line)"><span>${f.label}</span><span><b>${s.prices[f.k].c.toFixed(1)}</b> ¢/L <small class="muted">${ago(s.prices[f.k].hours)}</small></span></div>`).join('') || '<p class="muted">No prices from Google for this station.</p>'}
+    ${FUELS.filter((f) => s.prices[f.k]).map((f) => `<div class="row" style="justify-content:space-between;padding:6px 0;border-top:1px solid var(--line)"><span>${f.label}</span><span><b>${s.prices[f.k].c.toFixed(1)}</b> ¢/L <small class="muted">${ago(s.prices[f.k].hours)}${s.prices[f.k].src === 'servo' ? ' · Servo Saver' : ' · Google'}</small></span></div>`).join('') || '<p class="muted">No prices for this station yet.</p>'}
     <p style="margin-top:14px"><a class="btn block" href="${dest}" target="_blank" rel="noopener">Directions in Google Maps</a></p>
-    <p class="small muted center">Prices from Google. Check the price board before you fill up.</p>`);
+    <p class="small muted center">${srcs.has('servo') ? 'Servo Saver prices are about a day old.' : 'Prices from Google.'} Check the price board before you fill up.</p>
+    ${srcs.has('servo') ? `<p class="small muted center">${SERVO_ATTRIBUTION}</p>` : ''}`);
 }
 
 function bindChips(reload) {
@@ -293,7 +336,8 @@ function bindChips(reload) {
 function shell(extraTop = '') {
   return `${extraTop}${chipsBar()}<p class="small muted finfo" id="fz-info">Loading prices…</p>
     <div id="fz-body"><div class="fmap" id="fz-map"></div><button class="flocate" id="fz-loc" aria-label="Use my location">➤</button><div id="fz-list" class="flist"></div></div>
-    <p class="small muted" style="margin-top:8px">Shows up to the 20 nearest stations. Prices from Google, usually updated within a day or two. Check the price board before you fill up.</p>`;
+    <p class="small muted" style="margin-top:8px">Prices from Google and Servo Saver. Servo Saver prices are about a day old; each price shows how old it is. Check the price board before you fill up.</p>
+    <p class="small muted" style="margin-top:4px">${SERVO_ATTRIBUTION}.</p>`;
 }
 
 async function nearTab() {

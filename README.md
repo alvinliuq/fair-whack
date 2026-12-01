@@ -26,6 +26,8 @@ Add these **GitHub → Settings → Secrets and variables → Actions → New re
 | `SERPAPI_KEY` | SerpApi → Api Key (Google Shopping comparison in search) |
 | `ZYTE_API_KEY` | Zyte → API key (technical checks of second-batch retailers) |
 
+Fuel prices from **Servo Saver** (Service Victoria Open Data API, prices about 24 h old) need one more secret, set in the **Cloudflare dashboard** (not GitHub): Workers & Pages → fair-whack → Settings → Variables and Secrets → Add → Type *Secret*, name `SERVO_SAVER_CONSUMER_ID`, value = the consumer ID from Service Victoria. The app copies every Victorian station at most every 4 hours (2 API requests; `SERVO_REFRESH_HOURS` to change) into D1 and fills in Google's fuel prices from it. Admins see the copy's status at the bottom of the Fuel page.
+
 Then **Actions → Deploy → Run workflow**. The first deploy creates the database, publishes the site at `https://fair-whack.pages.dev` (Cloudflare may add a suffix if the name is taken — see the Deploy log) and starts the first data collection.
 
 In Apify, set a monthly usage limit (Settings → Usage & billing) as a second safety net.
