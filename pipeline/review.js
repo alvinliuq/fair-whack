@@ -5,43 +5,13 @@
 // or, when the two photos are almost identical, names at least 60% alike (REVIEW.near in config.js).
 // A pair is linked only when all three pass (and the names do not carry different numbers).
 // Nothing is rejected here: pairs that do not pass stay in the queue for a person to decide.
-import { nameTokens, brandKey, numbersConflict } from '../shared/normalize.js';
+import { brandKey, numbersConflict } from '../shared/normalize.js';
 import { describeAll, compare } from './image-sim.js';
 import { REVIEW } from './config.js';
 
-const bigrams = (s) => { const m = new Map(); for (let i = 0; i < s.length - 1; i++) { const g = s.slice(i, i + 2); m.set(g, (m.get(g) || 0) + 1); } return m; };
-function dice(a, b) {
-  if (a === b) return a ? 1 : 0;
-  if (a.length < 2 || b.length < 2) return 0;
-  const A = bigrams(a), B = bigrams(b);
-  let inter = 0;
-  for (const [g, n] of A) inter += Math.min(n, B.get(g) || 0);
-  return (2 * inter) / (a.length - 1 + b.length - 1);
-}
-
-const VARIANT = { yoghurt: 'yogurt', flavoured: 'flavour', flavored: 'flavour', flavor: 'flavour', lite: 'light', sml: 'small', lge: 'large', med: 'medium' };
-/** Singular/plural and common spelling variants count as the same word. */
-export const stem = (t) => VARIANT[t] || t.replace(/ies$/, 'y').replace(/(ch|sh|x|ss|z|o)es$/, '$1').replace(/([^su])s$/, '$1');
-
-/**
- * 0..1. Brand and size words are left out (they are compared separately) and word order is ignored.
- * The higher of:
- *  - word overlap, where "tomato"/"tomatoes" and "yoghurt"/"yogurt" count as the same word
- *    (scored like matching does: shared words / all words, +0.2 when one name only adds words, capped at 0.95)
- *  - letter-pair overlap of the sorted words, which forgives other small spelling differences
- */
-export function nameSimilarity(a, b) {
-  const ta = nameTokens(a.name, a.brand), tb = nameTokens(b.name, b.brand);
-  const A = new Set(ta.map(stem)), B = new Set(tb.map(stem));
-  let words = 0;
-  if (A.size && B.size) {
-    const inter = [...A].filter((x) => B.has(x)).length;
-    words = inter / (A.size + B.size - inter);
-    if (words < 1 && (inter === A.size || inter === B.size)) words = Math.min(0.95, words + 0.2);
-  }
-  const letters = dice([...ta].sort().join(' '), [...tb].sort().join(' '));
-  return Math.round(Math.max(words, letters) * 1000) / 1000;
-}
+// Name similarity lives in shared/match-hint.js so Admin's suggestions use the same measure.
+export { nameSimilarity, stem } from '../shared/match-hint.js';
+import { nameSimilarity } from '../shared/match-hint.js';
 
 export const sameSize = (a, b) => !!a.size_unit && a.size_unit === b.size_unit && a.size_value > 0 && b.size_value > 0
   && Math.abs(a.size_value - b.size_value) / Math.max(a.size_value, b.size_value) <= 0.01;
@@ -114,6 +84,21 @@ export async function runReview(db, plan, { apply = false, allPhotos = false, lo
   }
   const tally = {}; for (const why of reasons.values()) tally[why] = (tally[why] || 0) + 1;
   log(`review: ${approve.length} pairs pass (${approve.filter((r) => r.strict).length} by name over 90%, ${approve.filter((r) => !r.strict).length} by near-identical photo); left for a person: ${JSON.stringify(tally)}`);
+  if (apply) {
+    // Keep the photo likeness for Admin's suggestions (Admin → Possible matches). Failure only loses the hint.
+    const sims = rows.filter((r) => r.sim).map((r) => ({ a: r.a.id, b: r.b.id, shape: r.sim.shape, colour: r.sim.colour }));
+    if (sims.length) await (async () => {
+      await db.exec('CREATE TABLE IF NOT EXISTS _sim_tmp (a TEXT, b TEXT, shape REAL, colour REAL, PRIMARY KEY (a, b))');
+      await db.exec('DELETE FROM _sim_tmp');
+      await db.insertRows('_sim_tmp', ['a', 'b', 'shape', 'colour'], sims);
+      await db.exec(`UPDATE match_candidate SET
+          shape_sim = (SELECT shape FROM _sim_tmp t WHERE t.a = match_candidate.product_a AND t.b = match_candidate.product_b),
+          colour_sim = (SELECT colour FROM _sim_tmp t WHERE t.a = match_candidate.product_a AND t.b = match_candidate.product_b)
+        WHERE status IN ('pending', 'reported') AND EXISTS (SELECT 1 FROM _sim_tmp t WHERE t.a = match_candidate.product_a AND t.b = match_candidate.product_b)`);
+      await db.exec('DELETE FROM _sim_tmp');
+      log(`review: photo likeness saved for ${sims.length} pairs`);
+    })().catch((e) => log('review: photo likeness not saved,', e.message));
+  }
   if (apply && approve.length) {
     for (const r of approve) {
       await db.run("UPDATE match_candidate SET status = 'approved', decided_by = 'auto-review' WHERE status = 'pending' AND product_a = ? AND product_b = ?", [r.a.id, r.b.id]);

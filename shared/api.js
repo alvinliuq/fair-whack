@@ -2,6 +2,7 @@
 // Bindings: env.DB (D1), env.AI (Workers AI, photo search). Secrets: INVITE_CODE, ADMIN_CODE, SESSION_SECRET, VAPID_PUBLIC_KEY, DESIGN_CODE (optional), SERPAPI_KEY (Google Shopping comparison, optional),
 // SERVO_SAVER_CONSUMER_ID (Servo Saver fuel prices, optional; set in the Cloudflare dashboard).
 import { TOP, TOP_GROUPS, groupOf, profileVector, similarity, rankTop } from './home.js';
+import { matchHint } from './match-hint.js';
 import {
   parseSize, unitPriceCents, unitBasisFor, parseUses, familyKey, comparableGroup, mapCategory,
   toCents, CATEGORY_LIST, normText, ACTIVE_RETAILERS, RETAILER_CATEGORY_ORDER,
@@ -1753,12 +1754,107 @@ route('POST', '/api/admin/aldi', async ({ env, request }) => {
   return json({ ok: true, imported: stmts.length / 2, errors });
 }, { admin: true });
 
-route('GET', '/api/admin/matches', async ({ env }) => {
-  const rows = (await env.DB.prepare(`SELECT m.id, m.score, m.status, m.reported_by, a.id AS a_id, a.retailer AS a_retailer, a.name AS a_name, a.size_text AS a_size, a.cur_price_cents AS a_price, a.image_url AS a_image,
-        b.id AS b_id, b.retailer AS b_retailer, b.name AS b_name, b.size_text AS b_size, b.cur_price_cents AS b_price, b.image_url AS b_image
+route('GET', '/api/admin/matches', async ({ env, url }) => {
+  // Every open pair (pending + reported), with a suggestion each, so Admin can filter and decide in batches.
+  const limit = Math.min(3000, Number(url?.searchParams?.get('limit')) || 3000);
+  const rows = (await env.DB.prepare(`SELECT m.id, m.score, m.status, m.reported_by, m.shape_sim, m.colour_sim,
+        a.id AS a_id, a.retailer AS a_retailer, a.name AS a_name, a.brand AS a_brand, a.size_text AS a_size, a.cur_price_cents AS a_price, a.image_url AS a_image,
+        b.id AS b_id, b.retailer AS b_retailer, b.name AS b_name, b.brand AS b_brand, b.size_text AS b_size, b.cur_price_cents AS b_price, b.image_url AS b_image
       FROM match_candidate m JOIN retailer_product a ON a.id = m.product_a JOIN retailer_product b ON b.id = m.product_b
-      WHERE m.status IN ('pending', 'reported') ORDER BY m.status = 'reported' DESC, m.score DESC LIMIT 50`).all()).results;
-  return json({ matches: rows });
+      WHERE m.status IN ('pending', 'reported') ORDER BY m.status = 'reported' DESC, m.score DESC, m.id LIMIT ?`).bind(limit).all()).results;
+  for (const r of rows) {
+    const sim = r.shape_sim != null && r.colour_sim != null ? { shape: r.shape_sim, colour: r.colour_sim } : null;
+    const h = matchHint({ name: r.a_name, brand: r.a_brand }, { name: r.b_name, brand: r.b_brand }, sim);
+    r.hint = h.hint; r.why = h.why; r.name_sim = h.name;
+  }
+  const last = await env.DB.prepare('SELECT id, action, count, created_at FROM match_batch WHERE undone_at IS NULL ORDER BY created_at DESC LIMIT 1').first();
+  return json({ matches: rows, lastBatch: last || null });
+}, { admin: true });
+
+/** Decide many pairs at once: { approve: [ids], reject: [ids] }. Reported pairs are left for one-by-one review. */
+route('POST', '/api/admin/matches/batch', async ({ env, user, request }) => {
+  const b = await body(request);
+  const ids = (k) => [...new Set((Array.isArray(b[k]) ? b[k] : []).map(Number).filter((n) => Number.isInteger(n) && n > 0))];
+  const approveIds = ids('approve'), rejectIds = ids('reject').filter((id) => !approveIds.includes(id));
+  if (!approveIds.length && !rejectIds.length) throw new HttpError(400, 'Choose at least one pair');
+  if (approveIds.length + rejectIds.length > 500) throw new HttpError(400, 'At most 500 pairs at a time');
+  const cands = await selectIn(env, 'SELECT id, product_a, product_b, status, reported_other FROM match_candidate WHERE id IN', [...approveIds, ...rejectIds]);
+  const byId = new Map(cands.map((c) => [c.id, c]));
+  const skipped = [];
+  const usable = (id) => {
+    const c = byId.get(id);
+    if (!c) { skipped.push({ id, why: 'already decided or gone' }); return null; }
+    if (c.status === 'reported') { skipped.push({ id, why: 'reported by a tester: decide it on its own' }); return null; }
+    if (c.status !== 'pending') { skipped.push({ id, why: 'already decided' }); return null; }
+    return c;
+  };
+  const toApprove = approveIds.map(usable).filter(Boolean), toReject = rejectIds.map(usable).filter(Boolean);
+  // Products involved and everything already linked to them.
+  const pids = [...new Set([...toApprove, ...toReject].flatMap((c) => [c.product_a, c.product_b]))];
+  const prods = await selectIn(env, 'SELECT id, retailer, name, canonical_product_id, match_method, match_confidence FROM retailer_product WHERE id IN', pids);
+  const canons = [...new Set(prods.map((p) => p.canonical_product_id).filter(Boolean))];
+  const linked = await selectIn(env, 'SELECT id, retailer, canonical_product_id FROM retailer_product WHERE canonical_product_id IN', canons);
+  const P = new Map(prods.map((p) => [p.id, p]));
+  const canonOf = new Map(linked.map((p) => [p.id, p.canonical_product_id]));
+  const retailerOf = new Map(linked.map((p) => [p.id, p.retailer]));
+  for (const p of prods) { canonOf.set(p.id, p.canonical_product_id); retailerOf.set(p.id, p.retailer); }
+  const members = (canon) => [...canonOf].filter(([, c]) => c === canon).map(([id]) => id);
+  const before = new Map(); // product id -> its link before this batch
+  const touch = (id) => { if (!before.has(id)) { const p = P.get(id); before.set(id, { id, canonical_product_id: p.canonical_product_id, match_method: p.match_method, match_confidence: p.match_confidence }); } };
+  const batchId = uid(), now = nowIso();
+  const stmts = [], decided = [];
+  const used = new Set();
+  for (const c of toApprove) {
+    if (!P.has(c.product_a) || !P.has(c.product_b)) { skipped.push({ id: c.id, why: 'product gone' }); continue; }
+    if (used.has(c.product_a) || used.has(c.product_b)) { skipped.push({ id: c.id, why: 'another pair in this batch uses one of these products' }); continue; }
+    const canon = canonOf.get(c.product_a) || `c:${c.product_a}`;
+    // Either product already has its twin in the other one's store: linking would break or double that link.
+    const ra = retailerOf.get(c.product_a), rb = retailerOf.get(c.product_b);
+    const twinB = members(canon).some((id) => id !== c.product_b && retailerOf.get(id) === rb);
+    const twinA = canonOf.get(c.product_b) && members(canonOf.get(c.product_b)).some((id) => id !== c.product_a && retailerOf.get(id) === ra);
+    if (twinB || twinA) { skipped.push({ id: c.id, why: `already linked to another ${twinB ? rb : ra} product` }); continue; }
+    used.add(c.product_a); used.add(c.product_b);
+    touch(c.product_a); touch(c.product_b);
+    canonOf.set(c.product_a, canon); canonOf.set(c.product_b, canon);
+    stmts.push(env.DB.prepare("UPDATE retailer_product SET canonical_product_id = ?, match_method = 'manual', match_confidence = 1 WHERE id IN (?, ?)").bind(canon, c.product_a, c.product_b));
+    stmts.push(env.DB.prepare("UPDATE match_candidate SET status = 'approved', decided_by = ?, decided_at = ?, batch_id = ? WHERE id = ? AND status = 'pending'").bind(user.id, now, batchId, c.id));
+    decided.push({ id: c.id, status: 'pending' });
+  }
+  for (const c of toReject) {
+    stmts.push(env.DB.prepare("UPDATE match_candidate SET status = 'rejected', decided_by = ?, decided_at = ?, batch_id = ? WHERE id = ? AND status = 'pending'").bind(user.id, now, batchId, c.id));
+    decided.push({ id: c.id, status: 'pending' });
+    // Linked meanwhile (e.g. earlier in this batch): split them.
+    const ca = canonOf.get(c.product_a), cb = canonOf.get(c.product_b);
+    if (ca && ca === cb && P.has(c.product_b)) {
+      touch(c.product_b);
+      canonOf.set(c.product_b, `x:${c.product_b}`);
+      stmts.push(env.DB.prepare("UPDATE retailer_product SET canonical_product_id = ?, match_method = 'manual', match_confidence = 1 WHERE id = ?").bind(`x:${c.product_b}`, c.product_b));
+    }
+  }
+  const approved = decided.length - toReject.length;
+  if (decided.length) {
+    stmts.unshift(env.DB.prepare('INSERT INTO match_batch (id, user_id, action, count, before_json, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+      .bind(batchId, user.id, approved && toReject.length ? 'mixed' : approved ? 'approve' : 'reject', decided.length,
+        JSON.stringify({ candidates: decided, products: [...before.values()], approved, rejected: toReject.length }), now));
+    for (let i = 0; i < stmts.length; i += 80) await env.DB.batch(stmts.slice(i, i + 80));
+    await clearCache(env);
+  }
+  return json({ ok: true, batch: decided.length ? batchId : null, approved, rejected: toReject.length, skipped });
+}, { admin: true });
+
+/** Undo the latest batch: pairs go back to the queue and products to how they were linked before. */
+route('POST', '/api/admin/matches/undo', async ({ env }) => {
+  const last = await env.DB.prepare('SELECT * FROM match_batch WHERE undone_at IS NULL ORDER BY created_at DESC LIMIT 1').first();
+  if (!last) throw new HttpError(404, 'Nothing to undo');
+  const before = JSON.parse(last.before_json);
+  const stmts = [
+    ...before.candidates.map((c) => env.DB.prepare('UPDATE match_candidate SET status = ?, decided_by = NULL, decided_at = NULL, batch_id = NULL WHERE id = ? AND batch_id = ?').bind(c.status, c.id, last.id)),
+    ...before.products.map((p) => env.DB.prepare('UPDATE retailer_product SET canonical_product_id = ?, match_method = ?, match_confidence = ? WHERE id = ?').bind(p.canonical_product_id, p.match_method, p.match_confidence, p.id)),
+    env.DB.prepare('UPDATE match_batch SET undone_at = ? WHERE id = ?').bind(nowIso(), last.id),
+  ];
+  for (let i = 0; i < stmts.length; i += 80) await env.DB.batch(stmts.slice(i, i + 80));
+  await clearCache(env);
+  return json({ ok: true, restored: before.candidates.length });
 }, { admin: true });
 
 route('POST', '/api/admin/matches/:id', async ({ env, user, request, params }) => {

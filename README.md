@@ -56,7 +56,8 @@ Every pipeline run links the same product at Woolworths and Coles (`pipeline/mat
 
 - **Linked automatically:** same brand and size, names at least 90% alike. Best pairs are linked first, so an exact twin beats a near one, and names with different numbers ("85% Cocoa" / "90% Cocoa") never match.
 - **Reviewed automatically:** pairs that are less alike are linked only when all three hold: same size, names more than 90% alike once plurals and spelling variants are evened out, and the two stores' photos are highly alike (thresholds in `pipeline/config.js` → `REVIEW`).
-- **Left for a person:** everything else, in **Admin → Possible matches**. Nothing is rejected automatically.
+- **Left for a person:** everything else, in **Admin → Possible matches** (`#/adminmatches`, `public/admin-matches.js`). Nothing is rejected automatically.
+  Each pair has a suggestion (`shared/match-hint.js`): ✅ likely same (names 80%+ alike, or near-identical photos), ❌ likely different (each name has its own flavour/scent/variant word, or one has a version word such as Extra, Zero, Goat, Baby, Men/Women), ❓ unsure. Filter by suggestion and store pair, tick pairs, then **Same product** / **Different** for all of them at once (`POST /api/admin/matches/batch`), or swipe a card (right = same, left = different). Pairs sharing a product are shown together: pick the right one, the rest become Different. A pair is skipped when either product already has its twin in the other store. **Undo last batch** restores the pairs and the products' links (`match_batch`). Pairs reported by testers are decided one at a time. Photo likeness comes from the pipeline's review (saved on each `match` run).
 
 See what a run would change without changing anything: **Actions → Pipeline → Run workflow → `review`** (leave "apply" off) and read the log.
 

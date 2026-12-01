@@ -1436,6 +1436,12 @@ views.brands = async () => (await brd()).allPage();
 views.following = async () => (await brd()).followingPage();
 views.earn = async () => (await brd()).earnPage();
 views.adminbrands = async () => (await brd()).adminPage();
+// Admin → Possible matches in batches (public/admin-matches.js).
+let amMod;
+views.adminmatches = async () => {
+  if (!amMod) { amMod = await import('/admin-matches.js?v=1'); amMod.init({ api, esc, toast, app, state, sheet, RET, money }); }
+  try { await amMod.page(); } catch (e) { fail(e); }
+};
 views.admincampaign = async (q, id) => (await brd()).campaignEditor(id);
 views.friends = async () => (await soc()).friendsPage();
 views.account = async () => (await soc()).accountPage();
@@ -1485,7 +1491,7 @@ views.admin = async () => {
   if (!state.me?.isAdmin) { app.innerHTML = '<div class="empty">Admins only.</div>'; return; }
   loading(2);
   try {
-    const [o, mt] = await Promise.all([api('/api/admin/overview'), api('/api/admin/matches')]);
+    const o = await api('/api/admin/overview');
     const pct = Math.min(100, (o.spendUsd / o.budgetUsd) * 100);
     const counts = o.counts.filter((c) => STORES.includes(c.retailer));
     const tally = (key, labels) => { const m = {}; for (const u of o.users) { const k = u[key] || '—'; m[k] = (m[k] || 0) + 1; } return Object.entries(m).map(([k, n]) => `${labels[k] || k}: ${n}`).join(' · '); };
@@ -1507,14 +1513,10 @@ views.admin = async () => {
         ${o.users.map((u) => `<tr><td>${esc(u.name)}${u.is_admin ? ' <span class="small muted">admin</span>' : ''}${u.is_design ? ' <span class="small muted">design review</span>' : ''}</td><td>${ago(u.last_active_at) || '—'}</td><td>${AGE_LABEL[u.age_range] || '—'}</td><td>${GENDER_LABEL[u.gender] || '—'}</td><td>${HOUSE_LABEL[u.household_size] || '—'}</td><td class="num">${u.items}</td><td class="num">${u.searches ?? 0}</td><td>${u.devices ? '🔔' : '—'}</td><td>${u.id === o.me ? '<span class="small muted">you</span>' : `<button class="btn small ghost" data-u="${esc(u.id)}">Manage</button>`}</td></tr>`).join('')}</table></div>
       ${o.removed.length ? `<div class="card small stack" style="margin-top:10px"><div><b>Removed</b> <span class="muted">These names cannot sign in.</span></div>
         ${o.removed.map((r) => `<div class="row"><span style="flex:1">${esc(r.name)} <span class="muted">removed ${ago(r.removed_at)}</span></span><button class="btn small ghost" data-back="${esc(r.id)}">Allow back</button></div>`).join('')}</div>` : ''}
-      <h2>Possible matches <span class="small muted">${o.pending.matches} pending${o.pending.reported ? ` · ${o.pending.reported} reported by testers` : ''}</span></h2>
-      <div class="stack">${mt.matches.length ? mt.matches.map((m) => `<div class="card"><div class="pair">
-        <div><span class="ret ${m.a_retailer}">${RET[m.a_retailer]}</span><div class="small">${esc(m.a_name)} ${esc(m.a_size || '')}</div><b class="num">${money(m.a_price)}</b></div>
-        <div><span class="ret ${m.b_retailer}">${RET[m.b_retailer]}</span><div class="small">${esc(m.b_name)} ${esc(m.b_size || '')}</div><b class="num">${money(m.b_price)}</b></div></div>
-        <div class="row" style="margin-top:8px"><span class="small muted">${m.status === 'reported' ? '<b class="hot">A tester says these are different</b> · now linked' : `score ${m.score}`}</span><span class="spacer"></span><button class="btn small danger" data-m="${m.id}" data-a="reject">Different</button><button class="btn small" data-m="${m.id}" data-a="approve">Same product</button></div></div>`).join('') : '<p class="small muted">Nothing to review.</p>'}</div>
+      <h2>Possible matches</h2>
+      <a class="card row" href="#/adminmatches" style="text-decoration:none"><span>🔗 <b>${o.pending.matches} pairs to decide</b> <span class="small muted">${o.pending.reported ? `${o.pending.reported} reported by testers · ` : ''}decide many at once, with photos and suggestions</span></span><span class="spacer"></span>›</a>
       <h2>Data runs</h2><div class="card" style="overflow-x:auto"><table class="t"><tr><th>When</th><th>Job</th><th>Status</th><th>Items</th><th>$</th><th>Note</th></tr>
         ${o.runs.map((r) => `<tr><td>${ago(r.started_at)}</td><td>${r.mode} ${RET[r.retailer] || r.retailer || ''}${r.provider && r.provider !== 'apify' ? ` <span class="muted">${esc(r.provider)}</span>` : ''}</td><td>${r.status}</td><td class="num">${r.items ?? ''}</td><td class="num">${(r.cost_usd || 0).toFixed(2)}</td><td class="small">${esc((r.message || '').slice(0, 140))}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">No runs yet</td></tr>'}</table></div>`;
-    app.querySelectorAll('[data-m]').forEach((b) => (b.onclick = async () => { await api(`/api/admin/matches/${b.dataset.m}`, { method: 'POST', body: { action: b.dataset.a } }); toast('Saved'); views.admin(); }));
     app.querySelectorAll('[data-u]').forEach((b) => (b.onclick = () => testerSheet(o.users.find((u) => u.id === b.dataset.u), o.users.filter((u) => u.id !== b.dataset.u))));
     app.querySelectorAll('[data-back]').forEach((b) => (b.onclick = async () => { await api('/api/admin/users', { method: 'POST', body: { action: 'restore', id: b.dataset.back } }); toast('They can sign in again'); views.admin(); }));
     $('#csv').onclick = () => downloadTesters(o.users);
