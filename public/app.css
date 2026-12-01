@@ -1060,3 +1060,11 @@ body.sov-open { overflow: hidden; }
 .ic-btn svg { width: 16px; height: 16px; }
 .cat-order .ren-in { flex: 1; min-width: 0; border: 1.5px solid var(--line); background: #fff; border-radius: 11px; padding: 9px 11px; outline: none; }
 .cat-order .ro-row.dragging { opacity: 1; background: #fff; }
+
+/* Admin campaign dates: stacked, full width, left-aligned like the other fields (iOS centres date text and widens it). */
+.date-pair { display: flex; flex-direction: column; gap: 12px; }
+.date-pair .field { margin: 0; }
+.field input[type="datetime-local"] { -webkit-appearance: none; appearance: none; display: block; width: 100%; min-width: 0; box-sizing: border-box; min-height: 46px; text-align: left; color: var(--ink); }
+.field input[type="datetime-local"]::-webkit-date-and-time-value { text-align: left; }
+#cf label.row.small, label.row.small { flex-wrap: nowrap; align-items: flex-start; gap: 10px; }
+label.row.small input[type="checkbox"] { flex: none; margin-top: 2px; width: 18px; height: 18px; }

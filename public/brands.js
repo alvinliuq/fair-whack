@@ -345,8 +345,8 @@ export async function campaignEditor(id) {
         ${imageField('image_url', 'Main image (wide, about 2:1)', c.image_url, 1200)}
         <div class="field"><label>Landing page</label><input name="landing_url" value="${esc(c.landing_url || '')}" required placeholder="https://…"></div>
         <label class="row small"><input type="checkbox" name="add_utm" ${c.add_utm ? 'checked' : ''}> Add Fair Whack tracking tags (utm_source=fairwhack). Untick for affiliate links.</label>
-        <div class="row"><div class="field" style="flex:1"><label>Starts</label><input type="datetime-local" name="starts_at" value="${toLocal(c.starts_at)}" required></div>
-          <div class="field" style="flex:1"><label>Ends</label><input type="datetime-local" name="ends_at" value="${toLocal(c.ends_at)}" required></div></div>
+        <div class="date-pair"><div class="field"><label>Starts</label><input type="datetime-local" name="starts_at" value="${toLocal(c.starts_at)}" required></div>
+          <div class="field"><label>Ends</label><input type="datetime-local" name="ends_at" value="${toLocal(c.ends_at)}" required></div></div>
         <div class="field"><label>Priority (higher shows first)</label><input type="number" name="priority" value="${c.priority || 0}" min="-99" max="99"></div>
       </div>
       <div class="card stack"><h3>Offer details</h3>
