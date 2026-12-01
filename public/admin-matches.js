@@ -19,18 +19,25 @@ const CSS = `
 .mcard .mhead, .mgroup .mhead { flex-wrap: wrap; display: flex; align-items: center; gap: 8px; font-size: 12.5px; margin-bottom: 8px; }
 .mcard .mhead input { width: 20px; height: 20px; accent-color: var(--pine); margin: 0; }
 .mhint { font-weight: 700; white-space: nowrap; }
-.mcard .pair, .mgroup .pair { grid-template-columns: 1fr; gap: 8px; }
-.mhint.same { color: #2E7D32; } .mhint.different { color: var(--warn); } .mhint.unsure { color: var(--ink-3); }
-.mside { display: grid; grid-template-columns: 84px 1fr; gap: 8px; align-items: start; }
-.mside img, .mside .ph { width: 84px; height: 84px; object-fit: contain; background: #fff; border: 1px solid var(--line); border-radius: 10px; display: flex; align-items: center; justify-content: center; font-weight: 700; color: var(--ink-3); }
-.mside .nm { font-size: 13px; line-height: 1.3; margin: 2px 0; }
-.mcard .acts, .mgroup .acts { flex-wrap: wrap; display: flex; gap: 6px; justify-content: flex-end; margin-top: 8px; }
+.mcard .pair, .mgroup .pair { grid-template-columns: 1fr 1fr; gap: 10px; }
+.mside { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.mside img, .mside .ph { width: 64px; height: 64px; object-fit: contain; background: #fff; border: 1px solid var(--line); border-radius: 10px; display: flex; align-items: center; justify-content: center; font-weight: 700; color: var(--ink-3); }
+.mside .nm { font-size: 12.5px; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.mside .pr { font-size: 12.5px; } .mside .pr b { font-size: 14px; }
+.mside.row { flex-direction: row; align-items: center; gap: 10px; }
+.mside.row img, .mside.row .ph { width: 52px; height: 52px; flex: none; }
+.mcard .acts, .mgroup .acts { flex-wrap: wrap; display: flex; gap: 6px; justify-content: flex-end; margin-top: 6px; }
+.mcard { padding: 10px 12px; }
 .mcard .swipe-tag { position: absolute; top: 10px; font-weight: 800; font-size: 13px; padding: 4px 8px; border-radius: 8px; opacity: 0; pointer-events: none; }
 .mcard .swipe-tag.l { right: 10px; background: #FDECEA; color: var(--warn); } .mcard .swipe-tag.r { left: 10px; background: #E8F5E9; color: #2E7D32; }
 .mgroup { border: 1.5px dashed var(--pine); }
-.mgroup .gopt { display: flex; gap: 8px; align-items: flex-start; padding: 8px 0; border-top: 1px solid var(--line); }
-.mgroup .gopt:first-of-type { border-top: 0; }
-.mgroup .gopt input { margin-top: 30px; width: 20px; height: 20px; accent-color: var(--pine); flex: none; }
+.mgroup .gopts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.mgroup .gopt { position: relative; border: 1px solid var(--line); border-radius: 12px; padding: 8px; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.mgroup .gopt:has(input:checked) { border-color: var(--pine); box-shadow: 0 0 0 1px var(--pine); }
+.mgroup .gopt input { position: absolute; top: 8px; right: 8px; width: 20px; height: 20px; accent-color: var(--pine); margin: 0; }
+.mgroup .gopt .mhead { margin: 0; font-size: 11.5px; gap: 2px; flex-direction: column; align-items: flex-start; }
+.mgroup .gopt .pair { grid-template-columns: 1fr; }
+.mgroup .hubrow { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
 .mm-bar { position: sticky; bottom: calc(64px + var(--safe-b, 0px)); z-index: 3; display: flex; gap: 8px; align-items: center; padding: 10px 12px; margin: 12px -4px 0; background: var(--ink); color: #fff; border-radius: 14px; box-shadow: 0 6px 20px rgba(27,21,48,.25); }
 .mm-bar .btn { flex: none; }
 .mm-bar .n { flex: 1; font-weight: 700; font-size: 14px; }
@@ -48,10 +55,10 @@ function img(src, label) {
   const ph = `<span class="ph">${esc((label || '?').trim()[0] || '?')}</span>`;
   return src ? `<img src="${esc(src)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.outerHTML='${ph.replace(/'/g, '&#39;')}'">` : ph;
 }
-function side(m, k) {
+function side(m, k, row = false) {
   const { esc, RET, money } = ctx;
-  return `<div class="mside">${img(m[`${k}_image`], m[`${k}_name`])}<div><span class="ret ${m[`${k}_retailer`]}">${RET[m[`${k}_retailer`]] || m[`${k}_retailer`]}</span>
-    <div class="nm">${esc(m[`${k}_name`])} <span class="muted">${esc(m[`${k}_size`] || '')}</span></div><b class="num">${money(m[`${k}_price`])}</b></div></div>`;
+  return `<div class="mside ${row ? 'row' : ''}">${img(m[`${k}_image`], m[`${k}_name`])}<div style="min-width:0"><span class="ret ${m[`${k}_retailer`]}">${RET[m[`${k}_retailer`]] || m[`${k}_retailer`]}</span>
+    <div class="nm" title="${esc(m[`${k}_name`])}">${esc(m[`${k}_name`])}</div><div class="pr"><b class="num">${money(m[`${k}_price`])}</b> <span class="muted">${esc(m[`${k}_size`] || '')}</span></div></div></div>`;
 }
 const facts = (m) => `<span class="mhint ${m.hint}">${HINT[m.hint]}</span><span class="muted">${ctx.esc(m.why)}${/^names /.test(m.why) ? '' : ` · names ${pct(m.name_sim)} alike`} · photos ${m.shape_sim == null ? 'not compared yet' : `${pct(m.shape_sim)} / ${pct(m.colour_sim)} alike`}</span>`;
 
@@ -63,7 +70,13 @@ function grouped(rows) {
   for (const m of rows) parent.set(find(m.a_id), find(m.b_id));
   const g = new Map();
   for (const m of rows) { const r = find(m.a_id); if (!g.has(r)) g.set(r, []); g.get(r).push(m); }
-  return [...g.values()];
+  // Only "one product, several possible twins" is shown as a group; other chains are shown pair by pair.
+  return [...g.values()].flatMap((list) => (list.length > 1 && hubOf(list) ? [list] : list.map((m) => [m])));
+}
+/** The product every pair in the list shares, if there is one. */
+function hubOf(g) {
+  const ids = g.flatMap((m) => [m.a_id, m.b_id]);
+  return ids.find((id) => ids.filter((x) => x === id).length === g.length) || null;
 }
 
 function filtered() {
@@ -119,14 +132,13 @@ function card(m) {
 
 function group(g) {
   const { esc, RET } = ctx;
-  // The product every pair shares (if one does), shown once on top.
-  const ids = g.flatMap((m) => [m.a_id, m.b_id]);
-  const hub = ids.find((id) => ids.filter((x) => x === id).length === g.length);
+  // The product every pair shares, shown once on top; each option shows only the other store's product.
+  const hub = hubOf(g);
   const k = (m) => (m.a_id === hub ? 'a' : 'b'), o = (m) => (k(m) === 'a' ? 'b' : 'a');
   return `<div class="card mgroup" data-group="${g.map((m) => m.id).join(',')}">
-    <div class="mhead small"><b>${g.length} possible twins${hub ? ' for one product' : ''}</b><span class="muted">· at most one can be the same product</span></div>
-    ${hub ? `<div style="margin-bottom:8px">${side(g[0], k(g[0]))}</div>` : ''}
-    ${g.map((m) => `<label class="gopt"><input type="radio" name="g${esc(g[0].id)}" value="${m.id}"><div style="flex:1"><div class="mhead">${facts(m)}</div>${hub ? side(m, o(m)) : `<div class="pair">${side(m, 'a')}${side(m, 'b')}</div>`}</div></label>`).join('')}
+    <div class="mhead small"><b>${g.length} possible twins for one product</b><span class="muted">· pick the one that is the same</span></div>
+    ${hub ? `<div class="hubrow">${side(g[0], k(g[0]), true)}</div>` : ''}
+    <div class="gopts">${g.map((m) => `<label class="gopt"><input type="radio" name="g${esc(g[0].id)}" value="${m.id}"><div class="mhead">${facts(m)}</div>${hub ? side(m, o(m)) : `<div class="pair">${side(m, 'a', true)}${side(m, 'b', true)}</div>`}</label>`).join('')}</div>
     <div class="acts"><button class="btn small danger" data-gnone>All different</button><button class="btn small" data-gpick>Chosen one is the same · rest different</button></div></div>`;
 }
 

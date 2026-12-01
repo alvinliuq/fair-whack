@@ -1439,7 +1439,7 @@ views.adminbrands = async () => (await brd()).adminPage();
 // Admin → Possible matches in batches (public/admin-matches.js).
 let amMod;
 views.adminmatches = async () => {
-  if (!amMod) { amMod = await import('/admin-matches.js?v=1'); amMod.init({ api, esc, toast, app, state, sheet, RET, money }); }
+  if (!amMod) { amMod = await import('/admin-matches.js?v=2'); amMod.init({ api, esc, toast, app, state, sheet, RET, money }); }
   try { await amMod.page(); } catch (e) { fail(e); }
 };
 views.admincampaign = async (q, id) => (await brd()).campaignEditor(id);
