@@ -10,12 +10,14 @@ import {
 import { searchTokens, pickIds, INDEX_VERSION, INDEX_META_KEY } from './search-index.js';
 import { cleanSection, sectionById, RETAILER_ALIASES, ELEC_NETWORKS, GAS_NETWORKS, SECTIONS, progress } from '../public/household.js';
 import { compare } from './energy.js';
-import { BUDGET, SERPAPI, monthSpend, budgetLevel } from './budget.js';
+import { BUDGET, SERPAPI, monthSpend, budgetLevel, monthStartIso } from './budget.js';
 import { webQuery, webQueryLoose, sameOnline, storeKey, ourRetailer, WEB_MIN } from './webmatch.js';
 import { RETAILER_INFO } from './retailers.js';
 import { notify } from './push.js';
 import { registerBrandRoutes } from './brands-api.js';
 import * as servo from './servo.js';
+import { VERIFY_TTL_MS, checkProduct, applyLive, plausible } from './live-price.js';
+import { ZYTE_MONTHLY_STOP_USD } from './budget.js';
 
 const FRESH_DAYS = 8;
 const ACTIVE_STAMP_MS = 3600000; // "last active" is refreshed at most once an hour per tester
@@ -102,7 +104,8 @@ async function selectIn(env, sqlBefore, ids, sqlAfter = '') {
 const COLS = `id, retailer, name, brand, size_text, size_value, size_unit, uses_per_pack, category, image_url, product_url,
   canonical_product_id, family_id, comparable_group_id, cur_price_cents, cur_was_cents, cur_unit_cents, cur_unit_basis,
   cur_retailer_unit_text, cur_is_special, cur_promo_type, cur_promo_text, cur_multibuy_qty, cur_multibuy_cents,
-  cur_in_stock, cur_source, cur_captured_at, special_since, low12_cents, median12_cents, history_weeks, discount_flag, price_flag, cat1, cat2, first_seen_at`;
+  cur_in_stock, cur_source, cur_captured_at, special_since, low12_cents, median12_cents, history_weeks, discount_flag, price_flag, cat1, cat2, first_seen_at,
+  verified_at, verify_status`;
 
 function pub(p) {
   if (!p) return null;
@@ -144,6 +147,8 @@ function pub(p) {
     checkedAt: p.cur_captured_at,
     stale: !fresh,
     anomaly: p.price_flag === 'anomaly',
+    verifiedAt: p.verified_at || null,
+    verifyStatus: p.verify_status || null,
   };
 }
 
@@ -1199,6 +1204,111 @@ async function addItem(env, user, listId, b) {
   return json({ ok: true });
 }
 route('POST', '/api/my-list/items', async ({ env, user, request }) => addItem(env, user, await myListId(env, user.id), await body(request)));
+
+// ---------- live price check (2 Dec) ----------
+// Products on My List (and the cheapest matching offers shown beside them) are checked against the retailer's own
+// page: when an item is added, and whenever the app is opened. A product checked in the last 15 minutes — by anyone —
+// is not checked again, so reopening the app costs nothing. Results are written to the product, so every list,
+// Home rail and product page shows the corrected price.
+const VERIFY = { perCall: 40, concurrency: 6, deadlineMs: 25000, dailyZyteUsd: 4 };
+
+async function listProductIds(env, userId) {
+  const own = (await env.DB.prepare(`SELECT p.id, p.canonical_product_id AS c FROM list_items li JOIN lists l ON l.id = li.list_id
+      JOIN retailer_product p ON p.id = li.product_id WHERE l.user_id = ?`).bind(userId).all()).results;
+  const ids = new Set(own.map((r) => r.id));
+  const canons = [...new Set(own.map((r) => r.c).filter(Boolean))];
+  for (let i = 0; i < canons.length; i += 80) {
+    const chunk = canons.slice(i, i + 80);
+    const rows = (await env.DB.prepare(`SELECT id, canonical_product_id AS c, cur_price_cents AS pr FROM retailer_product
+        WHERE canonical_product_id IN (${chunk.map(() => '?').join(',')}) AND ${ACT} AND cur_price_cents IS NOT NULL`).bind(...chunk).all()).results;
+    const by = new Map();
+    for (const r of rows) { if (!by.has(r.c)) by.set(r.c, []); by.get(r.c).push(r); }
+    for (const arr of by.values()) arr.sort((a, b) => a.pr - b.pr).slice(0, 2).forEach((r) => ids.add(r.id)); // the two cheapest offers
+  }
+  return { own: own.map((r) => r.id), all: [...ids] };
+}
+
+async function zyteAllowed(env) {
+  const month = monthStartIso();
+  const day = new Date(Date.now() - 24 * 3600000).toISOString();
+  const r = await env.DB.prepare(`SELECT COALESCE(SUM(CASE WHEN started_at >= ? THEN cost_usd END), 0) AS m,
+      COALESCE(SUM(CASE WHEN started_at >= ? AND mode = 'verify' THEN cost_usd END), 0) AS d
+      FROM pipeline_runs WHERE provider = 'zyte' AND started_at >= ?`).bind(month, day, month < day ? month : day).first().catch(() => ({ m: 0, d: 0 }));
+  return Number(r?.m || 0) < ZYTE_MONTHLY_STOP_USD && Number(r?.d || 0) < VERIFY.dailyZyteUsd;
+}
+
+function verifyStatements(env, p, r, at) {
+  const set = (status, extra = '', binds = []) => env.DB.prepare(`UPDATE retailer_product SET verified_at = ?, verify_status = ?${extra} WHERE id = ?`).bind(at, status, ...binds, p.id);
+  if (r.status === 'unverifiable') return { status: 'unverifiable', stmts: [set('unverifiable')] };
+  if (r.status === 'gone') return { status: 'gone', stmts: [set('gone', ', cur_in_stock = 0')] };
+  if (r.status !== 'ok') return { status: 'failed', stmts: [set('failed')] };
+  const live = Math.round(r.price * 100);
+  if (!plausible(p.cur_price_cents, live)) return { status: 'failed', stmts: [set('failed')] };
+  const stock = r.inStock == null ? null : (r.inStock ? 1 : 0);
+  const a = applyLive(p, live, r.was ? Math.round(r.was * 100) : null);
+  if (!a.changed) {
+    return { status: 'ok', price: live, stmts: [set('ok', ', cur_captured_at = ?, cur_in_stock = COALESCE(?, cur_in_stock)', [at, stock])] };
+  }
+  const unit = unitPriceCents(live, p.size_value, p.size_unit);
+  return {
+    status: 'changed', price: live, was: a.cur_was_cents, before: p.cur_price_cents,
+    stmts: [
+      env.DB.prepare(`UPDATE retailer_product SET cur_price_cents = ?, cur_was_cents = ?, cur_is_special = ?, cur_promo_type = ?, cur_promo_text = ?,
+          cur_multibuy_qty = NULL, cur_multibuy_cents = NULL, cur_unit_cents = ?, cur_retailer_unit_text = NULL, cur_source = 'live', cur_captured_at = ?,
+          cur_in_stock = COALESCE(?, cur_in_stock), special_since = CASE WHEN ? = 1 THEN COALESCE(special_since, ?) ELSE NULL END,
+          price_flag = NULL, verified_at = ?, verify_status = 'changed' WHERE id = ?`)
+        .bind(live, a.cur_was_cents, a.cur_is_special, a.cur_promo_type, a.cur_promo_text, unit, at, stock, a.cur_is_special, at, at, p.id),
+      env.DB.prepare(`INSERT INTO price_snapshot (product_id, price_cents, was_cents, unit_cents, unit_basis, is_special, promo_type, promo_text, in_stock, price_context, source, captured_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'live', ?)`)
+        .bind(p.id, live, a.cur_was_cents, unit, p.cur_unit_basis, a.cur_is_special, a.cur_promo_type, a.cur_promo_text, stock ?? 1, p.retailer === 'costco' ? 'warehouse' : 'national', at),
+    ],
+  };
+}
+
+route('POST', '/api/my-list/verify', async ({ env, user, request }) => {
+  const b = await body(request).catch(() => ({}));
+  const mine = await listProductIds(env, user.id);
+  let ids = mine.all;
+  // Just added: check that product (and its cheapest matches) first.
+  if (Array.isArray(b.productIds) && b.productIds.length) {
+    const want = new Set(b.productIds.map(String));
+    ids = mine.all.filter((id) => want.has(id));
+  }
+  if (!ids.length) return json({ checked: [], due: 0 });
+  const cut = new Date(Date.now() - VERIFY_TTL_MS).toISOString();
+  const rows = [];
+  for (let i = 0; i < ids.length; i += 80) {
+    const chunk = ids.slice(i, i + 80);
+    rows.push(...(await env.DB.prepare(`SELECT ${COLS} FROM retailer_product WHERE id IN (${chunk.map(() => '?').join(',')}) AND ${ACT}
+        AND (verified_at IS NULL OR verified_at < ?)`).bind(...chunk, cut).all()).results);
+  }
+  // Own list items before matches; never-checked before checked longest ago.
+  const ownSet = new Set(mine.own);
+  rows.sort((x, y) => (ownSet.has(y.id) - ownSet.has(x.id)) || String(x.verified_at || '').localeCompare(String(y.verified_at || '')));
+  const todo = rows.slice(0, VERIFY.perCall);
+  const allowZyte = todo.length ? await zyteAllowed(env) : false;
+  const started = Date.now(), at = nowIso();
+  const out = [];
+  let cost = 0, zyteUsed = 0, next = 0;
+  const worker = async () => {
+    while (next < todo.length && Date.now() - started < VERIFY.deadlineMs) {
+      const p = todo[next++];
+      const r = await checkProduct(env, p, { allowZyte });
+      cost += r.costUsd || 0; if (r.how?.startsWith('zyte')) zyteUsed++;
+      const v = verifyStatements(env, p, r, nowIso());
+      await env.DB.batch(v.stmts);
+      out.push({ id: p.id, retailer: p.retailer, status: v.status, price: v.price ?? null, before: v.before ?? null, how: r.how });
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(VERIFY.concurrency, todo.length) }, worker));
+  if (cost > 0) {
+    await env.DB.prepare(`INSERT INTO pipeline_runs (mode, retailer, started_at, finished_at, status, items, cost_usd, message, provider)
+        VALUES ('verify', NULL, ?, ?, 'ok', ?, ?, ?, 'zyte')`).bind(at, nowIso(), zyteUsed, Math.round(cost * 10000) / 10000,
+      `live check for ${user.id}: ${out.length} products, ${out.filter((x) => x.status === 'changed').length} corrected`).run().catch(() => {});
+  }
+  if (out.some((x) => x.status === 'changed' || x.status === 'gone')) await clearCache(env);
+  return json({ checked: out, due: rows.length - out.length, at });
+});
 // Older app versions still send the list id; it is always the person's one list now.
 route('POST', '/api/lists/:id/items', async ({ env, user, request, params }) => {
   await ownList(env, user, params.id);

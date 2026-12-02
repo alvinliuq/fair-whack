@@ -1179,7 +1179,16 @@ function addToListSheet(p, done) {
     $('#ok', s).onclick = async () => {
       try {
         await api('/api/my-list/items', { method: 'POST', body: { product_id: p.id, category: cat(), ...readOpts(s) } });
-        close(); toast(`Added to My List · ${cat()}`); await done?.(); maybeAskPush();
+        close(); toast(`Added to My List · ${cat()} · checking the price with ${RET[p.retailer] || 'the store'}…`); await done?.(); maybeAskPush();
+        // Check the price on the store's own website straight away and correct it if it has changed.
+        verifyList([p.id]).then((r) => {
+          const x = r?.checked?.find((c) => c.id === p.id);
+          if (!x) return;
+          const store = RET[x.retailer] || 'the store';
+          if (x.status === 'changed') toast(`Price updated from ${store}'s website: ${money(x.price)} (was showing ${money(x.before)})`);
+          else if (x.status === 'ok') toast(`✓ Price checked with ${store}: ${money(x.price)}`);
+          else if (x.status === 'gone') toast(`${store} no longer lists this product on its website`);
+        });
       } catch (e) { $('#e', s).textContent = e.message; }
     };
   });
@@ -1226,10 +1235,50 @@ function itemRow(i, sel) {
     <a href="#/p/${encodeURIComponent(best.id)}" class="li-thumb" tabindex="-1" aria-hidden="true">${thumb(i.product.image ? i.product : best)}</a>
     <a href="#/p/${encodeURIComponent(best.id)}" class="n" style="text-decoration:none"><div>${esc(i.product.name)}</div>
       <div class="small"><span class="ret ${best.retailer}">${RET[best.retailer]}</span> ${best.special ? (best.promoType === 'half_price' ? '<span class="badge b-half">½ PRICE</span>' : '<span class="badge b-promo">Special</span>') : ''} <span class="muted">· ${MODE_LABEL[i.alertMode]}${i.alertMode === 'target' && i.target ? ` ${money(i.target)}` : ''}</span></div>
+      ${checkLine(best)}
       ${new Set(i.offers.map((o) => o.retailer)).size > 1 ? `<span class="same-tag" data-same="${esc(i.id)}">Same product in ${new Set(i.offers.map((o) => o.retailer)).size - 1} other store${new Set(i.offers.map((o) => o.retailer)).size > 2 ? 's' : ''} ›</span>` : ''}</a>
     <div style="text-align:right"><div class="num" style="font-weight:800">${money(best.effective)}</div>${best.was ? `<div class="small muted num" style="text-decoration:line-through">${money(best.was)}</div>` : ''}</div>
     ${heart(i.product)}
   </div></div>`;
+}
+/** One line under each My List item: when its price was last confirmed on the store's own website. */
+function checkLine(o) {
+  const at = o.verifiedAt, st = o.verifyStatus;
+  if (st === 'gone') return '<div class="vline warn">Taken off the store\'s website</div>';
+  if (st === 'unverifiable') return '<div class="vline">Google Shopping price · unconfirmed</div>';
+  if ((st === 'ok' || st === 'changed') && at && Date.now() - Date.parse(at) < 36 * 3600000) {
+    const d = new Date(at), today = d.toDateString() === new Date().toDateString();
+    return `<div class="vline ok">✓ Checked ${today ? d.toLocaleTimeString('en-AU', { hour: 'numeric', minute: '2-digit' }) : ago(at)}</div>`;
+  }
+  if (live.running) return '<div class="vline">Checking with the store…</div>';
+  if (st === 'failed') return '<div class="vline">Not yet confirmed with the store</div>';
+  return o.checkedAt ? `<div class="vline">Price from ${ago(o.checkedAt)}</div>` : '';
+}
+
+// ----- Live price check (2 Dec) -----
+// My List prices are confirmed on each store's own website: right after an item is added, whenever the app is
+// opened, and when it comes back after 15 minutes away. The server skips anything checked in the last 15 minutes.
+const live = { running: null, lastAt: 0 };
+let listQuiet = false;
+function verifyList(productIds) {
+  if (!productIds && live.running) return live.running;
+  const job = api('/api/my-list/verify', { method: 'POST', body: productIds ? { productIds } : {} })
+    .then((r) => { live.lastAt = Date.now(); return r; })
+    .catch(() => null)
+    .finally(() => { if (!productIds) live.running = null; });
+  if (!productIds) live.running = job;
+  if (!productIds && location.hash.startsWith('#/lists')) { listQuiet = true; views.lists(); } // show "Checking…"
+  job.then((r) => {
+    const touched = (r?.checked || []).some((x) => x.status === 'changed' || x.status === 'gone');
+    const onList = location.hash.startsWith('#/lists');
+    if (onList && (r?.checked?.length || !productIds)) { listQuiet = true; views.lists(); }
+    if (!touched) return;
+    pagesChanged();
+    const name = (location.hash.slice(1) || '/').split('?')[0].split('/').filter(Boolean)[0] || 'home';
+    if (name === 'home' && $('#mine')) api('/api/digest').then((d) => { keptHome.digest = JSON.stringify(d); keepRails(() => renderMine($('#mine'), d)); }).catch(() => {});
+    else keptHome.dirty = true;
+  });
+  return job;
 }
 const TRASH = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/></svg>';
 
@@ -1362,10 +1411,14 @@ function listBody(l, cats) {
 
 views.lists = async () => {
   const here = stillHere();
-  loading(2);
+  const quiet = listQuiet; listQuiet = false;
+  const y = window.scrollY;
+  if (!quiet) loading(2);
+  if (!quiet && !live.running && Date.now() - live.lastAt > 60000) setTimeout(() => verifyList(), 0);
   try {
     const { lists, categories = [] } = await api('/api/lists');
     if (!here()) return;
+    if (quiet) requestAnimationFrame(() => window.scrollTo(0, y));
     const l = lists[0];
     state.listCats = categories;
     const cats = [...categories.map((c) => c.name), ...new Set(l.items.map((i) => i.category).filter((c) => !categories.some((x) => x.name === c)))];
@@ -1844,6 +1897,7 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) { hiddenAt = Date.now(); return; }
   if (hiddenAt && Date.now() - hiddenAt >= KEEP_MS) {
     keptPages.clear(); keptHome.nodes = null;
+    if (state.me && !state.needsProfile) verifyList();
     const name = (location.hash.slice(1) || '/').split('?')[0].split('/').filter(Boolean)[0] || 'home';
     if (name === 'home' && state.me) route(); // Home on screen: reload it
   }
@@ -2035,6 +2089,7 @@ async function route() {
       state.me = r.user; state.profile = r.profile; state.needsProfile = r.needsProfile; state.vapid = r.vapidPublicKey;
       [state.meta] = await Promise.all([api('/api/meta').catch(() => null), loadSaved().catch(() => {})]);
       applyStores(state.meta);
+      if (!r.needsProfile) setTimeout(() => verifyList(), 1500); // opening the app: confirm My List prices
     } catch { return; } // api() sends to login
   }
   if (state.me) document.body.classList.remove('anon');
