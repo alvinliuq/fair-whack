@@ -1268,3 +1268,13 @@ body.on-store .grid .tile .foot .unit { display: none; }
 .ph-chart .plot polyline { fill: none; stroke: var(--c); stroke-width: 2.5; stroke-linejoin: round; stroke-linecap: round; }
 .ph-chart .plot circle { fill: var(--c); }
 .ph-chart .plot circle.last { stroke: #fff; stroke-width: 2; }
+
+/* Share outside the app (3 Dec): link card or poster, in the Share sheet. */
+.share-outside { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 12px; }
+.share-outside h4 { margin: 0 0 8px; font-size: 15px; }
+.share-prev { width: 100%; border-radius: 12px; display: block; margin-bottom: 6px; box-shadow: var(--shadow); }
+.share-prev[hidden] { display: none; }
+.share-ways { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
+.share-ways .btn { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; height: auto; padding: 10px 12px; text-align: left; white-space: normal; }
+.share-ways .btn span { font-size: 12px; font-weight: 500; color: var(--ink-3); }
+.share-ways .btn:disabled { opacity: .5; }

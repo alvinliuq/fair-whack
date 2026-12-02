@@ -141,3 +141,23 @@ Partner brand deals on Home, under "Most popular - Top 20 this week". Code: `sha
   (Admin → Brand deals → brand). Until then its campaigns are **Beta demo**: labelled so on the card and page, with a note
   that the brand is not a partner and any extra Fair Whack discount is simulated; no public share link (friends only); no push alerts.
   Before public launch every campaign must be confirmed with the brand.
+
+## Share outside the app: link card and poster (3 Dec)
+
+Product page → Share → **Share outside Fair Whack** (`public/social.js` → `prepareOutside`, drawings in `public/share-card.js`,
+words in `public/share-text.js`, API `shared/share-api.js`, migration `0027_share_links.sql`).
+
+- **Send a link** (iMessage, Android Messages, WhatsApp, Messenger, Telegram, Facebook…): opens the phone's share panel with
+  `/s/<id>`. That page is served by `functions/s/[id].js` from `public/share.html` with link-preview tags, so the message
+  shows the **link card** (1200×630): Grape purple, "<Name> shared a deal with you" capsule, "Join / Fair Whack / & save
+  with / <Name>!", a QR code to add the sharer, and the product as a Home-style card (photo, HALF PRICE / xx% OFF tag,
+  price, was price, Save $x). The card is drawn in the app and uploaded before the share panel opens.
+- **Make a poster** (WeChat, RED, Instagram posts, Weibo: apps where links show no picture or can't be tapped): a 1080×1800
+  Chinese poster (半价 / x折 tag, 省 $x, "快来加入 Fair Whack，跟 <Name> 一起省钱！", QR code), shared as a picture.
+- **No comparison** on any share: only the deal Fair Whack found at that one store. The price is a snapshot printed with its
+  date ("Price as of …" / "价格截至…"); only a **confirmed** price is printed (read in the last 24 hours; an older one is
+  checked live when the link is made, else the card shows no price). The page `/s/<id>` shows today's price.
+- **Friend requests:** scanning the QR code (`/s/<id>?add=1`) while signed in, or tapping "Add <Name> as a friend" on the page,
+  sends the sharer a request; joining or signing in from the page (`ref` = sharer's friend code) sends one automatically.
+  The sharer still accepts, as with every friend request.
+- The same link (and card) is reused for 24 hours while the price is unchanged. `share_links` counts page opens and friend adds.

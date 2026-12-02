@@ -15,6 +15,7 @@ import { webQuery, webQueryLoose, sameOnline, storeKey, ourRetailer, WEB_MIN } f
 import { RETAILER_INFO } from './retailers.js';
 import { notify } from './push.js';
 import { registerBrandRoutes } from './brands-api.js';
+import { registerShareRoutes } from './share-api.js';
 import * as servo from './servo.js';
 import { VERIFY_TTL_MS, checkProduct, applyLive, plausible } from './live-price.js';
 import { ZYTE_MONTHLY_STOP_USD } from './budget.js';
@@ -194,6 +195,12 @@ route('POST', '/api/login', async ({ env, request }) => {
     if (inviter) await env.DB.prepare('UPDATE users SET referred_by = ? WHERE id = ?').bind(inviter.id, id).run().catch(() => {});
   } else if (isAdmin && !existing.is_admin) {
     await env.DB.prepare('UPDATE users SET is_admin = 1 WHERE id = ?').bind(id).run();
+  }
+  // Signed in or joined from a friend's shared product or deal (3 Dec): the friend request to them goes out by itself.
+  if (ref) {
+    const them = await env.DB.prepare('SELECT id, name, handle FROM users WHERE friend_code = ?').bind(String(ref).slice(0, 40)).first().catch(() => null);
+    const meRow = them && them.id !== id ? await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(id).first() : null;
+    if (meRow) await requestFriend(env, meRow, them).catch(() => {});
   }
   const token = await makeSession(env, id);
   return json({ ok: true, user: { id, name: cleanName, isAdmin: !!(isAdmin || existing?.is_admin) } }, 200, { 'Set-Cookie': cookieHeader(token, 90 * 86400, request) });
@@ -1274,6 +1281,21 @@ function verifyStatements(env, p, r, at) {
   };
 }
 
+/** Live-check one product now (shared links, 3 Dec): skipped when it was checked within VERIFY_TTL_MS. */
+async function verifyOne(env, row) {
+  if (row.verified_at && Date.now() - Date.parse(row.verified_at) < VERIFY_TTL_MS) return null;
+  const at = nowIso();
+  const r = await checkProduct(env, row, { allowZyte: await zyteAllowed(env) });
+  const v = verifyStatements(env, row, r, nowIso());
+  await env.DB.batch(v.stmts);
+  if (r.costUsd > 0) {
+    await env.DB.prepare(`INSERT INTO pipeline_runs (mode, retailer, started_at, finished_at, status, items, cost_usd, message, provider)
+        VALUES ('verify', NULL, ?, ?, 'ok', 1, ?, 'live check for a shared product', 'zyte')`).bind(at, nowIso(), Math.round(r.costUsd * 10000) / 10000).run().catch(() => {});
+  }
+  if (v.status === 'changed' || v.status === 'gone') await clearCache(env);
+  return v.status;
+}
+
 route('POST', '/api/my-list/verify', async ({ env, user, request }) => {
   const b = await body(request).catch(() => ({}));
   const mine = await listProductIds(env, user.id);
@@ -1607,28 +1629,33 @@ route('POST', '/api/friends/request', async ({ env, user, request }) => {
   const u = b.code ? await env.DB.prepare('SELECT id, name, handle FROM users WHERE friend_code = ?').bind(String(b.code)).first()
     : handle ? await env.DB.prepare('SELECT id, name, handle FROM users WHERE handle = ?').bind(handle).first() : null;
   if (!u) throw new HttpError(404, b.code ? 'This QR code is no longer valid' : 'No one has that User ID');
+  return json({ ok: true, status: await requestFriend(env, user, u) });
+});
+
+/** Ask u to be friends (or accept their request). Returns 'friends' or 'requested'. Also used by shared links (/s/<id>). */
+async function requestFriend(env, user, u) {
   if (u.id === user.id) throw new HttpError(400, 'That’s you!');
   const me = await ensureSocial(env, user);
   const pr = pairOf(me.id, u.id);
   const f = await env.DB.prepare('SELECT * FROM friendships WHERE pair = ?').bind(pr.pair).first();
-  if (f?.status === 'accepted') return json({ ok: true, status: 'friends' });
+  if (f?.status === 'accepted') return 'friends';
   if (f?.status === 'blocked') {
     if (f.blocked_by === me.id) throw new HttpError(400, 'You blocked this person. Unblock them first.');
-    return json({ ok: true, status: 'requested' }); // don't reveal the block
+    return 'requested'; // don't reveal the block
   }
   if (f?.status === 'pending' && f.requested_by === u.id) {
     // They already asked: this is a yes.
     await env.DB.prepare("UPDATE friendships SET status = 'accepted', updated_at = ? WHERE pair = ?").bind(nowIso(), pr.pair).run();
     await notify(env, u.id, { kind: 'friend_accepted', title: `${me.name} accepted your friend request`, body: 'You can now share products with each other.', url: '/#/friends' });
-    return json({ ok: true, status: 'friends' });
+    return 'friends';
   }
   if (!f) {
     await env.DB.prepare("INSERT INTO friendships (pair, a, b, status, requested_by, created_at, updated_at) VALUES (?, ?, ?, 'pending', ?, ?, ?)")
       .bind(pr.pair, pr.a, pr.b, me.id, nowIso(), nowIso()).run();
     await notify(env, u.id, { kind: 'friend_request', title: `${me.name} wants to be friends`, body: `@${me.handle} · Tap to accept or decline`, url: '/#/friends' });
   }
-  return json({ ok: true, status: 'requested' });
-});
+  return 'requested';
+}
 
 async function friendRow(env, me, otherId) {
   const f = await env.DB.prepare('SELECT * FROM friendships WHERE pair = ?').bind(pairOf(me, otherId).pair).first();
@@ -2101,6 +2128,9 @@ route('POST', '/api/admin/matches/:id', async ({ env, user, request, params }) =
 // ---------- FW2.2 Your Brands, Your Deals (shared/brands-api.js) ----------
 registerBrandRoutes({ route, json, HttpError, body, nowIso, uid, selectIn, COLS, pub, sortOffers, isActive, profileVector, similarity, TOP,
   ensureSocial, notify, readSession, CATEGORY_LIST });
+
+// ---------- Share outside the app: link cards and posters (shared/share-api.js, 3 Dec) ----------
+registerShareRoutes({ route, json, HttpError, body, nowIso, COLS, pub, ACT, ensureSocial, requestFriend, readSession, verifyOne });
 
 // ---------- entry ----------
 export async function handle(request, env, ctx) {

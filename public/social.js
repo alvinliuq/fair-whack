@@ -236,7 +236,16 @@ export async function shareSheet(p) {
       <input name="note" maxlength="200" placeholder="Add a note (optional)" style="width:100%;margin:8px 0">
       <button class="btn" style="width:100%">Send to friends</button></form>`
       : '<div class="empty" style="margin:0 0 8px"><b>No friends yet</b><a href="#/friends">Add friends</a> to share products with them.</div>'}
-    <button class="btn light" id="share-out" style="width:100%;margin-top:8px">Share another way…</button>`);
+    <div id="share-outside" class="share-outside">
+      <h4>Share outside Fair Whack</h4>
+      <img id="share-prev" class="share-prev" alt="The card your friends will see" hidden>
+      <p id="share-status" class="small muted">Making your card…</p>
+      <div class="share-ways">
+        <button class="btn light" id="share-link" disabled><b>Send a link</b><span>iMessage · WhatsApp · Messenger</span></button>
+        <button class="btn light" id="share-poster" disabled><b>Make a poster</b><span>WeChat · RED</span></button>
+      </div>
+      <p class="small muted" style="margin:8px 0 0">Shows the deal at ${esc(RET[p.retailer])} with today’s date. Friends who scan or join send you a friend request.</p>
+    </div>`);
   const f = $('#share-f');
   if (f) f.onsubmit = async (e) => {
     e.preventDefault();
@@ -247,11 +256,57 @@ export async function shareSheet(p) {
       $('#sheet').hidden = true; toast(r.sent === 1 ? 'Sent' : `Sent to ${r.sent} friends`);
     } catch (err) { toast(err.message); }
   };
-  $('#share-out').onclick = async () => {
+  prepareOutside(p);
+}
+
+// ---------- share outside the app (3 Dec): link card or poster ----------
+// The link and both pictures are made when the sheet opens, so the tap on a button can open the phone's share
+// panel straight away (iPhone only allows that right after a tap). The card is uploaded before anything is sent:
+// iMessage, WhatsApp and Messenger read it from the link's page when the message is written.
+async function prepareOutside(p) {
+  const { api, toast } = ctx;
+  const box = $('#share-outside');
+  const bLink = $('#share-link'), bPoster = $('#share-poster');
+  let ready = null, posterUrl = null;
+  const job = (async () => {
+    const link = await api('/api/share-links', { method: 'POST', body: { product_id: p.id } });
+    const { makePictures, toBlob } = await import('/share-card.js?v=1');
+    const pics = await makePictures(link, { loadQr: () => loadScript('/vendor/qrcode.js', 'qrcode') });
+    if (!link.hasCard) await api(`/api/share-links/${encodeURIComponent(link.id)}/card`, { method: 'PUT', body: { dataUrl: pics.card.toDataURL('image/jpeg', 0.86) } });
+    const poster = await toBlob(pics.poster);
+    return { link, card: pics.card, poster };
+  })();
+  job.then((r) => {
+    ready = r;
+    if (!box?.isConnected) return;
+    $('#share-prev').src = r.card.toDataURL('image/jpeg', 0.8);
+    $('#share-prev').hidden = false;
+    $('#share-status').textContent = r.link.snapshot.price == null ? 'We couldn’t confirm today’s price, so the card shows no price.' : '';
+    bLink.disabled = false; bPoster.disabled = false;
+  }).catch((e) => { if (box?.isConnected) $('#share-status').textContent = e.message || 'Could not make the card'; });
+
+  bLink.onclick = async () => {
+    const r = ready || await job.catch(() => null);
+    if (!r) return;
+    const s = r.link.snapshot;
+    const text = `${s.name} at ${s.store}`;
     try {
-      if (navigator.share) await navigator.share({ title: p.name, text: `${p.name} – ${RET[p.retailer]} ${money(p.effective ?? p.price)} on Fair Whack`, url: link });
-      else { await navigator.clipboard.writeText(link); toast('Link copied'); }
+      if (navigator.share) await navigator.share({ title: s.name, text, url: r.link.url });
+      else { await navigator.clipboard.writeText(r.link.url); toast('Link copied'); }
     } catch { /* closed */ }
+  };
+  bPoster.onclick = async () => {
+    const r = ready || await job.catch(() => null);
+    if (!r?.poster) return;
+    const file = new File([r.poster], 'fair-whack-deal.jpg', { type: 'image/jpeg' });
+    try {
+      if (navigator.canShare?.({ files: [file] })) { await navigator.share({ files: [file] }); return; }
+    } catch (e) { if (e?.name === 'AbortError') return; }
+    // No sharing of pictures here (most computers): show it to save.
+    posterUrl = posterUrl || URL.createObjectURL(r.poster);
+    ctx.sheet(`<h3>Your poster</h3><p class="small muted" style="margin-top:-4px">Press and hold the poster to save it, then send it in WeChat or post it on RED.</p>
+      <img src="${posterUrl}" alt="Poster for ${ctx.esc(r.link.snapshot.name)}" style="width:100%;border-radius:12px;display:block">
+      <a class="btn light" style="width:100%;margin-top:10px" href="${posterUrl}" download="fair-whack-deal.jpg">Save the poster</a>`);
   };
 }
 

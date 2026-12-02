@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en-AU">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="theme-color" content="#5B2BE0">
+  <title>A deal shared with you · Fair Whack</title>
+  <!--OG-->
+  <link rel="icon" href="/icons/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,700;12..96,800&family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600;9..40,700;9..40,800&display=swap">
+  <link rel="stylesheet" href="/app.css?v=91">
+  <style>
+    body { padding-bottom: 30px; }
+    main { max-width: 520px; margin: 0 auto; padding: 14px; }
+    .sh-from { display: flex; align-items: center; gap: 12px; background: var(--pine); color: #fff; border-radius: 18px; padding: 14px 16px; }
+    .sh-from .av { flex: none; width: 46px; height: 46px; border-radius: 50%; background: var(--ticket); color: var(--ink); display: grid; place-items: center; font: 800 21px/1 'Bricolage Grotesque', sans-serif; }
+    .sh-from b { display: block; font: 800 20px/1.15 'Bricolage Grotesque', sans-serif; }
+    .sh-from span { font-size: 14px; opacity: .85; }
+    .sh-card { background: #fff; border-radius: 18px; overflow: hidden; margin-top: 12px; box-shadow: var(--shadow); }
+    .sh-photo { position: relative; aspect-ratio: 1 / 0.8; background: #F6F3FF; display: grid; place-items: center; }
+    .sh-photo img { max-width: 78%; max-height: 86%; object-fit: contain; }
+    .sh-tag { position: absolute; left: 12px; top: 12px; background: #E8341C; color: #fff; font-weight: 800; font-size: 16px; padding: 6px 12px; border-radius: 9px; }
+    .sh-body { padding: 14px 16px 16px; }
+    .sh-store { font-size: 14px; font-weight: 700; color: var(--ink-3); }
+    .sh-name { font-size: 18px; font-weight: 700; line-height: 1.25; margin: 2px 0 8px; }
+    .sh-price { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 10px; }
+    .sh-price .now { font: 800 36px/1 'Bricolage Grotesque', sans-serif; color: var(--pine); }
+    .sh-price s { color: var(--ink-3); font-weight: 600; }
+    .sh-save { background: var(--ticket); color: var(--ink); font-weight: 800; padding: 3px 10px; border-radius: 20px; }
+    .sh-note { font-size: 13px; color: var(--ink-3); margin-top: 8px; }
+    .sh-cta { margin-top: 14px; display: grid; gap: 8px; }
+    .sh-join { background: var(--ticket); color: var(--ink); border-radius: 18px; padding: 16px; margin-top: 14px; }
+    .sh-join b { font: 800 22px/1.15 'Bricolage Grotesque', sans-serif; display: block; margin-bottom: 6px; }
+    .sh-ok { text-align: center; font-weight: 700; color: var(--pine-2); padding: 10px; }
+  </style>
+</head>
+<body>
+  <!-- Public page for a product shared outside the app (/s/<id>, 3 Dec). Shows the deal at one store, never a
+       comparison; today's price when we have a confirmed one. Joining or ?add=1 sends the sharer a friend request. -->
+  <header class="topbar"><a href="/#/" class="brand"><svg class="mark" viewBox="34 57 100 102" aria-hidden="true"><polygon points="76,59 89,79 111,66 108,91 132,101 113,115 124,138 99,134 88,157 76,136 52,145 58,119 36,106 58,92 52,68" fill="#C8F169"/><path d="M84 82v37M69 106l15 16 15-16" fill="none" stroke="#5B2BE0" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Fair Whack</span></a></header>
+  <main id="m"><p class="muted">Loading…</p></main>
+  <script type="module">
+    import { dealOf, money, asOf, firstName } from '/share-text.js';
+    const id = location.pathname.split('/').filter(Boolean).pop() || '';
+    const autoAdd = new URLSearchParams(location.search).get('add') === '1';
+    const m = document.getElementById('m');
+    const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    try {
+      const r = await fetch(`/api/public/share/${encodeURIComponent(id)}`, { credentials: 'same-origin' });
+      const d = await r.json();
+      if (!r.ok || d.error) throw new Error(d.error || 'This share link is not valid');
+      const who = firstName(d.from.name);
+      const p = d.product;
+      // Today's confirmed price first; otherwise the price when it was shared, with its date.
+      const shown = d.now?.price != null ? d.now : (d.shared.price != null ? d.shared : null);
+      const deal = dealOf(shown);
+      const changed = d.now?.price != null && d.shared.price != null && d.now.price !== d.shared.price;
+      const priceHtml = !shown ? `<p class="sh-note">Open Fair Whack to see today’s price at ${esc(p.store)}.</p>`
+        : `<div class="sh-price"><span class="now">${money(shown.price)}</span>${deal?.special ? `<s>${money(shown.was)}</s><span class="sh-save">Save ${money(deal.save)}</span>` : ''}</div>
+           <p class="sh-note">${shown === d.now ? `Price at ${esc(p.store)} as of ${asOf(shown.priceAt)}` : `Price when ${esc(who)} shared it, ${asOf(shown.priceAt)}. Check today’s price at ${esc(p.store)}`}.
+           ${changed ? ` ${esc(who)} shared it at ${money(d.shared.price)}.` : ''} Prices can change; the store’s price at checkout applies.</p>`;
+      const appLink = `/#/p/${encodeURIComponent(p.id)}`;
+      const join = `/#/login?ref=${encodeURIComponent(d.from.code || '')}&next=${encodeURIComponent(`p/${encodeURIComponent(p.id)}`)}`;
+      let actions;
+      if (!d.viewer) {
+        actions = `<div class="sh-join"><b>Join Fair Whack &amp; save with ${esc(who)}!</b>
+            <p class="small" style="margin:0 0 12px">One shopping list for Woolworths, Coles, Kmart, JB Hi-Fi and more, with an alert when the things you buy go on special. When you join, a friend request goes to ${esc(who)}.</p>
+            <a class="btn block" href="${join}">Join Fair Whack</a>
+            <p class="small" style="margin:10px 0 0">Fair Whack is in private beta: ask ${esc(who)} for an invite code. Already a member? <a href="${join}">Sign in</a></p></div>`;
+      } else if (d.viewer.self) {
+        actions = `<div class="sh-cta"><p class="sh-ok">This is the page your friends see.</p><a class="btn block" href="${appLink}">Open in Fair Whack</a></div>`;
+      } else {
+        const friend = d.viewer.friend === 'friends' ? `<p class="sh-ok">You and ${esc(who)} are friends ✓</p>`
+          : d.viewer.friend === 'requested' ? `<p class="sh-ok">Friend request sent to ${esc(who)}</p>`
+          : `<button class="btn light block" id="add">Add ${esc(who)} as a friend</button>`;
+        actions = `<div class="sh-cta"><a class="btn block" href="${appLink}">Open in Fair Whack</a><div id="fr">${friend}</div></div>`;
+      }
+      document.title = `${who} shared ${p.name} · Fair Whack`;
+      m.innerHTML = `
+        <div class="sh-from"><span class="av">${esc(who.slice(0, 1).toUpperCase())}</span><div><span>Your friend</span><b>${esc(who)} shared a deal with you</b></div></div>
+        <div class="sh-card">
+          <div class="sh-photo">${p.image ? `<img src="${esc(p.image)}" alt="">` : ''}${deal?.special ? `<span class="sh-tag">${esc(deal.en)}</span>` : ''}</div>
+          <div class="sh-body"><div class="sh-store">${esc(p.store)}</div><div class="sh-name">${esc(p.name)}</div>${p.available ? priceHtml : '<p class="sh-note">This product is no longer listed.</p>'}</div>
+        </div>
+        ${actions}`;
+      const add = async () => {
+        const res = await fetch(`/api/share-links/${encodeURIComponent(id)}/friend`, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+        const j = await res.json().catch(() => ({}));
+        const el = document.getElementById('fr');
+        if (el) el.innerHTML = `<p class="sh-ok">${res.ok ? (j.status === 'friends' ? `You and ${esc(who)} are friends ✓` : `Friend request sent to ${esc(who)}`) : esc(j.error || 'Could not send the request')}</p>`;
+      };
+      document.getElementById('add')?.addEventListener('click', add);
+      if (autoAdd && d.viewer && !d.viewer.self && d.viewer.friend === 'none') add();
+    } catch (e) {
+      m.innerHTML = `<div class="empty"><b>${esc(e.message || 'This share link is not valid')}</b><a href="/#/">Open Fair Whack</a></div>`;
+    }
+  </script>
+</body>
+</html>
