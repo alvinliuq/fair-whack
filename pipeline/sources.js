@@ -295,6 +295,9 @@ export function adaptItem(retailer, item) {
   if (out.productId == null || !out.name || out.price == null) return { ...out, error: out.error || 'missing id, name or price' };
   if (out.price <= 0) return { ...out, error: 'price $0 (not loaded)' };
   if (s.minPrice && out.price < s.minPrice) return { ...out, error: `implausible price $${out.price}` };
+  // A "price" under 15% of the was-price is almost always a misread figure (e.g. Harvey Norman showed $30 for a
+  // $367 phone — a finance or bonus amount, not the price). Drop it rather than show a fake 90%-off deal.
+  if (out.wasPrice && out.price < out.wasPrice * 0.15) return { ...out, error: `implausible discount $${out.price} vs was $${out.wasPrice}` };
   return out;
 }
 

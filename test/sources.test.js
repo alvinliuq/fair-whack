@@ -104,3 +104,10 @@ test('third batch (Zyte): Harvey Norman plain HTML, PETstock and Pet Circle by b
   const ok = adaptItem('harveynorman', { name: 'LG 77-inch OLED TV', price: '3591', url: 'https://www.harveynorman.com.au/lg-77', productId: 'OLED77' });
   assert.equal(ok.error, undefined);
 });
+
+test('a price under 15% of the was-price is dropped as a misread (Harvey Norman $30 phone, was $367)', () => {
+  const bad = adaptItem('bunnings', { code: '1', name: 'OPPO A6 5G', url: 'https://www.bunnings.com.au/x_p1', price: 30, wasPrice: 367, isOnSpecial: true });
+  assert.match(bad.error || '', /implausible discount/);
+  const ok = adaptItem('bunnings', { code: '2', name: 'Krill Oil', url: 'https://www.bunnings.com.au/x_p2', price: 20.24, wasPrice: 91.99, isOnSpecial: true });
+  assert.equal(ok.error, undefined);
+});
