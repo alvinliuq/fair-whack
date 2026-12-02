@@ -32,6 +32,9 @@
     .sh-cta { margin-top: 14px; display: grid; gap: 8px; }
     .sh-join { background: var(--ticket); color: var(--ink); border-radius: 18px; padding: 16px; margin-top: 14px; }
     .sh-join b { font: 800 22px/1.15 'Bricolage Grotesque', sans-serif; display: block; margin-bottom: 6px; }
+    .sh-code { display: flex; align-items: center; gap: 10px; background: #fff; border-radius: 12px; padding: 10px 12px; margin-bottom: 12px; }
+    .sh-code span { font-size: 13px; color: var(--ink-3); }
+    .sh-code b { flex: 1; font: 800 20px/1.1 'Bricolage Grotesque', sans-serif; letter-spacing: .5px; overflow-wrap: anywhere; }
     .sh-ok { text-align: center; font-weight: 700; color: var(--pine-2); padding: 10px; }
   </style>
 </head>
@@ -61,13 +64,14 @@
            <p class="sh-note">${shown === d.now ? `Price at ${esc(p.store)} as of ${asOf(shown.priceAt)}` : `Price when ${esc(who)} shared it, ${asOf(shown.priceAt)}. Check today’s price at ${esc(p.store)}`}.
            ${changed ? ` ${esc(who)} shared it at ${money(d.shared.price)}.` : ''} Prices can change; the store’s price at checkout applies.</p>`;
       const appLink = `/#/p/${encodeURIComponent(p.id)}`;
-      const join = `/#/login?ref=${encodeURIComponent(d.from.code || '')}&next=${encodeURIComponent(`p/${encodeURIComponent(p.id)}`)}`;
+      const join = `/#/login?ref=${encodeURIComponent(d.from.code || '')}&next=${encodeURIComponent(`p/${encodeURIComponent(p.id)}`)}${d.inviteCode ? `&invite=${encodeURIComponent(d.inviteCode)}` : ''}`;
       let actions;
       if (!d.viewer) {
         actions = `<div class="sh-join"><b>Join Fair Whack &amp; save with ${esc(who)}!</b>
             <p class="small" style="margin:0 0 12px">One shopping list for Woolworths, Coles, Kmart, JB Hi-Fi and more, with an alert when the things you buy go on special. When you join, a friend request goes to ${esc(who)}.</p>
+            ${d.inviteCode ? `<div class="sh-code"><span>${esc(who)}’s invite code</span><b>${esc(d.inviteCode)}</b><button class="btn small light" id="copy" type="button">Copy</button></div>` : ''}
             <a class="btn block" href="${join}">Join Fair Whack</a>
-            <p class="small" style="margin:10px 0 0">Fair Whack is in private beta: ask ${esc(who)} for an invite code. Already a member? <a href="${join}">Sign in</a></p></div>`;
+            <p class="small" style="margin:10px 0 0">${d.inviteCode ? 'The invite code is filled in for you.' : `Fair Whack is in private beta: ask ${esc(who)} for an invite code.`} Already a member? <a href="${join}">Sign in</a></p></div>`;
       } else if (d.viewer.self) {
         actions = `<div class="sh-cta"><p class="sh-ok">This is the page your friends see.</p><a class="btn block" href="${appLink}">Open in Fair Whack</a></div>`;
       } else {
@@ -91,6 +95,9 @@
         if (el) el.innerHTML = `<p class="sh-ok">${res.ok ? (j.status === 'friends' ? `You and ${esc(who)} are friends ✓` : `Friend request sent to ${esc(who)}`) : esc(j.error || 'Could not send the request')}</p>`;
       };
       document.getElementById('add')?.addEventListener('click', add);
+      document.getElementById('copy')?.addEventListener('click', async (e) => {
+        try { await navigator.clipboard.writeText(d.inviteCode); e.target.textContent = 'Copied'; } catch { /* not allowed */ }
+      });
       if (autoAdd && d.viewer && !d.viewer.self && d.viewer.friend === 'none') add();
     } catch (e) {
       m.innerHTML = `<div class="empty"><b>${esc(e.message || 'This share link is not valid')}</b><a href="/#/">Open Fair Whack</a></div>`;

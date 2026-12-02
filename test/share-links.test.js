@@ -93,10 +93,12 @@ test('public page: today’s price, who is looking, friend request from the page
   assert.equal(pub.product.store, 'Coles');
   assert.equal(pub.now.price, 2100); assert.equal(pub.shared.was, 4200);
   assert.equal(pub.viewer, null);
+  assert.equal(pub.inviteCode, 'beta'); // shown to visitors who aren't signed in
   assert.equal((await anon('/api/public/share/zzzzzzzz')).status, 404);
 
   // Ann looking at her own page.
-  assert.equal((await ann.call(`/api/public/share/${a.id}`)).viewer.self, true);
+  const own = await ann.call(`/api/public/share/${a.id}`);
+  assert.equal(own.viewer.self, true); assert.equal(own.inviteCode, null);
   // Ben, signed in: adds Ann from the page (or the QR code's ?add=1).
   const ben = await person('Ben');
   assert.equal((await ben.call(`/api/public/share/${a.id}`)).viewer.friend, 'none');

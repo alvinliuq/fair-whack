@@ -160,4 +160,6 @@ words in `public/share-text.js`, API `shared/share-api.js`, migration `0027_shar
 - **Friend requests:** scanning the poster's QR code (`/s/<id>?add=1`; the link card has none, the page has an Add button) while signed in, or tapping "Add <Name> as a friend" on the page,
   sends the sharer a request; joining or signing in from the page (`ref` = sharer's friend code) sends one automatically.
   The sharer still accepts, as with every friend request.
+- **Invite code on the page (beta):** visitors who aren't signed in see the sharer's invite code (`INVITE_CODE`), with Copy;
+  Join opens sign-in with it filled in.
 - The same link (and card) is reused for 24 hours while the price is unchanged. `share_links` counts page opens and friend adds.

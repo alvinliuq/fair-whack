@@ -124,6 +124,8 @@ export function registerShareRoutes(d) {
       shared: { price: l.price_cents, was: l.was_cents, promoType: l.promo_type, priceAt: l.price_at },
       now,
       viewer,
+      // Beta (3 Dec): the invite code is shown to visitors who aren't signed in, so friends can join straight away.
+      inviteCode: viewer ? null : (env.INVITE_CODE || null),
     });
   }, { public: true });
 

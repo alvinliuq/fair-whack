@@ -244,7 +244,7 @@ export async function shareSheet(p) {
         <button class="btn light" id="share-link" disabled><b>Send a link</b><span>iMessage · WhatsApp · Messenger</span></button>
         <button class="btn light" id="share-poster" disabled><b>Make a poster</b><span>WeChat · RED</span></button>
       </div>
-      <p class="small muted" style="margin:8px 0 0">Shows the deal at ${esc(RET[p.retailer])} with today’s date. Friends who join or scan the poster send you a friend request.</p>
+      <p class="small muted" style="margin:8px 0 0">Shows the deal at ${esc(RET[p.retailer])} with today’s date. Friends who join from it, scan the poster or tap Add on its page send you a friend request.</p>
     </div>`);
   const f = $('#share-f');
   if (f) f.onsubmit = async (e) => {

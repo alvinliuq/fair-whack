@@ -200,7 +200,7 @@ views.login = (q) => {
     <p class="tagline">Same trolley. Less whack.</p>
     <p class="lead">Keep one shopping list across Woolworths, Coles, ALDI, Kmart, JB Hi-Fi, Petbarn and more, compare prices, and get told when the things you buy go on special. Internal beta.</p>
     <div class="field"><label for="name">Your name</label><input id="name" name="name" autocomplete="name" placeholder="e.g. Sam Nguyen" required></div>
-    <div class="field"><label for="code">Invite or design code</label><input id="code" name="code" autocomplete="off" autocapitalize="off" required></div>
+    <div class="field"><label for="code">Invite or design code</label><input id="code" name="code" autocomplete="off" autocapitalize="off" required value="${esc(q?.get('invite') || '')}"></div>
     <div class="err" id="err"></div>
     <button class="btn block">Sign in</button>
     <p class="small muted">Use the same name on every device to keep your lists. Specials are collected twice a week and prices may differ in store.</p>
@@ -1810,7 +1810,7 @@ views.more = async () => (await prof()).more();
 // Friends and sharing (Me button, top right on every page).
 let socMod;
 async function soc() {
-  if (!socMod) { socMod = await import('/social.js?v=8'); socMod.init({ api, esc, toast, app, state, logout, sheet, RET, money, thumb, heart, ago, tile, markMe }); }
+  if (!socMod) { socMod = await import('/social.js?v=9'); socMod.init({ api, esc, toast, app, state, logout, sheet, RET, money, thumb, heart, ago, tile, markMe }); }
   return socMod;
 }
 // FW2.2 "Your Brands, Your Deals" (public/brands.js): Home rail, campaign pages, brand alerts, Admin → Brand deals.
