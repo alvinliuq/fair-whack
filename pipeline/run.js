@@ -197,15 +197,17 @@ async function specials(db, retailers = RETAILERS) {
   }
 }
 
-async function wishlist(db, retailers = RETAILERS) {
+async function wishlist(db, retailers = RETAILERS, { freshMs = 3 * 86400000 } = {}) {
   for (const r of retailers) {
-    // Wishlisted products plus their matched twins at this retailer, not already refreshed this week.
-    const fresh = new Date(Date.now() - 3 * 86400000).toISOString();
+    // Wishlisted products plus their matched twins at this retailer, not already refreshed recently.
+    // Most-listed first, so a run that hits its cost cap has covered the products most people have.
+    const fresh = new Date(Date.now() - freshMs).toISOString();
     const rows = await db.all(`
-      SELECT DISTINCT o.product_url FROM list_items li
+      SELECT o.product_url, COUNT(DISTINCT li.id) AS n FROM list_items li
         JOIN retailer_product p ON p.id = li.product_id
         JOIN retailer_product o ON (o.id = p.id OR (p.canonical_product_id IS NOT NULL AND o.canonical_product_id = p.canonical_product_id))
        WHERE o.retailer = ? AND o.product_url IS NOT NULL AND COALESCE(o.cur_captured_at, '') < ?
+       GROUP BY o.product_url ORDER BY n DESC
        LIMIT ${LIMITS.wishlistMaxItems}`, [r, fresh]);
     const urls = rows.map((x) => x.product_url);
     if (!urls.length) { log(`wishlist:${r}`, 'nothing to refresh'); continue; }
@@ -432,7 +434,11 @@ async function retry(db) {
   await match(db);
 }
 
+// Daily (2 Dec): shops whose pages block the app's live price check get their list items read once a day through
+// their scraper instead, so those prices stay confirmed (read in the last 24 hours). Capped by wishlist:<shop> (US$1).
+const DAILY_LIST_RETAILERS = ['chemistwarehouse'];
 if (mode === 'weekly') { await specials(db); await wishlist(db); await match(db); }
+else if (mode === 'daily') await wishlist(db, DAILY_LIST_RETAILERS.filter((r) => RETAILERS.includes(r)), { freshMs: 20 * 3600000 });
 else if (mode === 'retry') await retry(db);
 else if (mode === 'saturday') {
   // Stores whose specials already updated in the last 20 hours (e.g. a manual run on Friday) are skipped.
