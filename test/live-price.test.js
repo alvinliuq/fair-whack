@@ -101,3 +101,23 @@ test('verify endpoint: corrects list prices, skips anything checked in the last 
     assert.deepEqual(snap.map((s) => [s.price_cents, s.source]), [[450, 'live']]);
   } finally { globalThis.fetch = realFetch; }
 });
+
+test('My List: a confirmed price beats an older unconfirmed cheaper one from another store', async () => {
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'fw-lv2-')), 't.db');
+  migrate(file);
+  const env = { DB: makeD1(file), INVITE_CODE: 'beta', ADMIN_CODE: 'admin', SESSION_SECRET: 's' };
+  const now = new Date().toISOString(), old = new Date(Date.now() - 7 * 86400000).toISOString();
+  const ins = env.DB.raw.prepare(`INSERT INTO retailer_product (id, retailer, retailer_product_id, name, category, canonical_product_id, cur_price_cents, cur_was_cents, cur_is_special, cur_captured_at, verify_status, verified_at)
+    VALUES (?, ?, ?, 'Bar', 'Pantry', 'c:bar', ?, ?, ?, ?, ?, ?)`);
+  ins.run('woolworths:1', 'woolworths', '1', 450, null, 0, now, 'changed', now);
+  ins.run('chemistwarehouse:2', 'chemistwarehouse', '2', 269, 450, 1, old, 'failed', now);
+  const login = await handle(new Request('http://x/api/login', { method: 'POST', body: JSON.stringify({ name: 'Ann', code: 'beta' }) }), env);
+  const cookie = login.headers.get('Set-Cookie').split(';')[0];
+  const call = async (p, body) => (await handle(new Request(`http://x${p}`, { method: body ? 'POST' : 'GET', headers: { Cookie: cookie }, body: body ? JSON.stringify(body) : undefined }), env)).json();
+  await call('/api/my-list/items', { product_id: 'woolworths:1' });
+  const it = (await call('/api/lists')).lists[0].items[0];
+  assert.equal(it.best.id, 'woolworths:1');
+  assert.deepEqual(it.offers.map((o) => o.id), ['woolworths:1', 'chemistwarehouse:2']);
+  const d = await call('/api/digest');
+  assert.equal(d.fromYourList.length, 0, 'the unconfirmed week-old special is not shown as a deal');
+});

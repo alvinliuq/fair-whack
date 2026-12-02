@@ -153,6 +153,12 @@ function pub(p) {
 }
 
 const sortOffers = (a, b) => (a.effective ?? 1e12) - (b.effective ?? 1e12);
+// My List (2 Dec): a price is trusted when it was read in the last 24 hours (by the weekly run or a live check) and the
+// product is still on the store's website. Trusted offers come first, so an old unconfirmed price from another store
+// never shows as the item's price over a confirmed one.
+const TRUST_MS = 24 * 3600000;
+const trustedOffer = (o) => o.verifyStatus !== 'gone' && !!o.checkedAt && Date.now() - Date.parse(o.checkedAt) < TRUST_MS;
+const sortListOffers = (a, b) => (trustedOffer(b) - trustedOffer(a)) || sortOffers(a, b);
 
 // ---------- routes ----------
 const routes = [];
@@ -1186,7 +1192,7 @@ route('GET', '/api/lists', async ({ env, user }) => {
     const product = pub(it);
     let offers = (twins.get(it.canonical_product_id) || [product]).filter((o) => !hidden.has(`${it.id}|${o.id}`));
     if (!offers.length) offers = [product];
-    offers.sort(sortOffers);
+    offers.sort(sortListOffers);
     list.items.push({ id: it.item_id, alertMode: it.alert_mode, target: it.target_cents, category: listCatOf(it.picked, it.category), product, best: offers[0], offers });
   }
   return json({ lists: [list], categories: await listCategories(env, user.id) });
@@ -1407,7 +1413,10 @@ route('GET', '/api/digest', async ({ env, user }) => {
     ...await selectIn(env, `SELECT ${COLS} FROM retailer_product WHERE canonical_product_id IN`, canons),
   ]) offers.set(r.id, r);
   const cut = freshCut();
-  const onSpecial = [...offers.values()].filter((o) => o.cur_is_special === 1 && o.cur_captured_at >= cut && isActive(o.retailer));
+  // Specials that a live check could not confirm, or whose product was taken down, are not shown as deals.
+  const dayAgo = new Date(Date.now() - TRUST_MS).toISOString();
+  const onSpecial = [...offers.values()].filter((o) => o.cur_is_special === 1 && o.cur_captured_at >= cut && isActive(o.retailer)
+    && o.verify_status !== 'gone' && !(o.verify_status === 'failed' && o.cur_captured_at < dayAgo));
   const best = new Map();
   const byStore = new Map(); // one entry per list item and store, so Home can show one store or both
   for (const it of items) {
