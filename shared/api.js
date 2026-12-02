@@ -149,6 +149,8 @@ function pub(p) {
     anomaly: p.price_flag === 'anomaly',
     verifiedAt: p.verified_at || null,
     verifyStatus: p.verify_status || null,
+    // Read in the last 24 hours (weekly run or live check) and still on the store's website.
+    trusted: p.verify_status !== 'gone' && !!p.cur_captured_at && Date.now() - Date.parse(p.cur_captured_at) < 24 * 3600000,
   };
 }
 
@@ -157,7 +159,7 @@ const sortOffers = (a, b) => (a.effective ?? 1e12) - (b.effective ?? 1e12);
 // product is still on the store's website. Trusted offers come first, so an old unconfirmed price from another store
 // never shows as the item's price over a confirmed one.
 const TRUST_MS = 24 * 3600000;
-const trustedOffer = (o) => o.verifyStatus !== 'gone' && !!o.checkedAt && Date.now() - Date.parse(o.checkedAt) < TRUST_MS;
+const trustedOffer = (o) => !!o.trusted;
 const sortListOffers = (a, b) => (trustedOffer(b) - trustedOffer(a)) || sortOffers(a, b);
 
 // ---------- routes ----------
@@ -983,7 +985,8 @@ route('GET', '/api/lowest', async ({ env, user, url }) => {
     for (let r; (r = queue.shift());) {
       const p = pub(r);
       if (p.effective == null) continue;
-      const others = twins.filter((o) => o.canonical === canonOf(r) && o.id !== p.id && o.effective != null).map((o) => o.effective);
+      if (!p.trusted) { out[p.id] = false; continue; } // an unconfirmed price is never called the lowest
+      const others = twins.filter((o) => o.canonical === canonOf(r) && o.id !== p.id && o.effective != null && o.trusted).map((o) => o.effective);
       const w = await productWeb(env, user, r).catch(() => ({ results: [] }));
       w.results.filter((x) => !x.ignored).forEach((x) => others.push(x.priceCents));
       out[p.id] = others.length > 0 && p.effective <= Math.min(...others);
@@ -1089,7 +1092,7 @@ route('GET', '/api/product/:id', async ({ env, params, user, url }) => {
   await env.DB.prepare(`INSERT INTO product_views (product_id, day, views, search_opens) VALUES (?, ?, 1, ?)
       ON CONFLICT(product_id, day) DO UPDATE SET views = views + 1, search_opens = search_opens + excluded.search_opens`).bind(p.id, nowIso().slice(0, 10), fs).run().catch(() => {});
   const canon = p.canonical_product_id || `c:${p.id}`;
-  const offers = (await env.DB.prepare(`SELECT ${COLS} FROM retailer_product WHERE (id = ? OR canonical_product_id = ?) AND ${ACT}`).bind(p.id, canon).all()).results.map(pub).sort(sortOffers);
+  const offers = (await env.DB.prepare(`SELECT ${COLS} FROM retailer_product WHERE (id = ? OR canonical_product_id = ?) AND ${ACT}`).bind(p.id, canon).all()).results.map(pub).sort(sortListOffers);
   const sizes = p.family_id
     ? (await env.DB.prepare(`SELECT ${COLS} FROM retailer_product WHERE family_id = ? AND id != ? AND ${ACT} AND cur_price_cents IS NOT NULL ORDER BY cur_unit_cents IS NULL, cur_unit_cents LIMIT 12`).bind(p.family_id, p.id).all()).results.map(pub).filter((x) => !offers.some((o) => o.id === x.id))
     : [];
@@ -1279,6 +1282,8 @@ route('POST', '/api/my-list/verify', async ({ env, user, request }) => {
   if (Array.isArray(b.productIds) && b.productIds.length) {
     const want = new Set(b.productIds.map(String));
     ids = mine.all.filter((id) => want.has(id));
+    // Product page: the product on screen and the store prices shown with it, on a list or not.
+    if (b.context === 'product') ids = [...want].slice(0, 4);
   }
   if (!ids.length) return json({ checked: [], due: 0 });
   const cut = new Date(Date.now() - VERIFY_TTL_MS).toISOString();

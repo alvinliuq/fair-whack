@@ -120,4 +120,9 @@ test('My List: a confirmed price beats an older unconfirmed cheaper one from ano
   assert.deepEqual(it.offers.map((o) => o.id), ['woolworths:1', 'chemistwarehouse:2']);
   const d = await call('/api/digest');
   assert.equal(d.fromYourList.length, 0, 'the unconfirmed week-old special is not shown as a deal');
+  const pp = await call('/api/product/chemistwarehouse:2');
+  assert.deepEqual(pp.offers.map((o) => [o.id, o.trusted]), [['woolworths:1', true], ['chemistwarehouse:2', false]]);
+  const lo = await call('/api/lowest?ids=chemistwarehouse:2,woolworths:1');
+  assert.equal(lo.lowest['chemistwarehouse:2'], false, 'an unconfirmed $2.69 is not "Lowest"');
+  assert.equal(lo.lowest['woolworths:1'], false, 'nothing confirmed left to compare with');
 });

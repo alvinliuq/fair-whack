@@ -148,10 +148,11 @@ const LP = '<span class="lp" hidden>Lowest</span>';
 /** A store's price row. lp: mark the cheapest later with a "Lowest" pill (product page) instead of "Cheapest". */
 function offerRow(o, best, lp = false) {
   const save = o.saving ? `<span class="note">Save ${money(o.saving)}</span>` : '';
+  const unsure = o.trusted === false ? `<span class="unsure">Not confirmed · ${o.verifyStatus === 'gone' ? 'taken off the store\'s website' : `checked ${ago(o.checkedAt)}`}</span>` : '';
   return `<a class="offer ${best && !lp ? 'best' : ''}" href="#/p/${encodeURIComponent(o.id)}">
     <div class="l"><span class="ret ${o.retailer}">${RET[o.retailer]}</span>${badges(o)}${best && !lp ? '<span class="tag-best">Cheapest</span>' : ''}</div>
-    <div class="p num"${lp ? ` data-cents="${o.effective ?? ''}"` : ''}>${money(o.effective)}${lp ? LP : ''}</div>
-    <div class="note">${o.was ? `was ${money(o.was)} ` : ''}${save}</div>
+    <div class="p num"${lp ? ` data-cents="${o.effective ?? ''}"${o.trusted === false ? ' data-unsure' : ''}` : ''}>${money(o.effective)}${lp ? LP : ''}</div>
+    <div class="note">${o.was ? `was ${money(o.was)} ` : ''}${save}${unsure}</div>
     <div class="u num">${esc(unitText(o))}${o.perUse ? ` · ${money(o.perUse)}/use` : ''}</div>
   </a>`;
 }
@@ -993,12 +994,12 @@ views.product = async (q, id) => {
     app.innerHTML = `
       <div class="hero">${thumb(p)}<div><span class="ret ${p.retailer}">${RET[p.retailer]}</span><h1>${esc(p.name)}</h1><div class="small muted">${esc(p.size || '')}${p.brand ? ` · ${esc(p.brand)}` : ''}</div>${badges(p, { stale: false })}</div></div>
       <div class="facts">
-        <div class="fact"><b class="num" data-cents="${p.effective ?? ''}" data-self>${money(p.effective)}${LP}</b><span>${p.was ? `was ${money(p.was)}` : 'Current price'}${p.multibuy ? ` · ${esc(p.promoText)}` : ''}</span></div>
+        <div class="fact"><b class="num" data-cents="${p.effective ?? ''}" data-self${p.trusted === false ? ' data-unsure' : ''}>${money(p.effective)}${LP}</b><span>${p.was ? `was ${money(p.was)}` : 'Current price'}${p.multibuy ? ` · ${esc(p.promoText)}` : ''}</span></div>
         <div class="fact"><b class="num">${esc(unitText(p) || '—')}</b><span>Unit price</span></div>
         ${p.perUse ? `<div class="fact"><b class="num">${money(p.perUse)}</b><span>Per use (${p.uses} uses)</span></div>` : ''}
         ${p.low12 ? `<div class="fact"><b class="num">${money(p.low12)}</b><span>Lowest in ${p.historyWeeks || 12} weeks</span></div>` : ''}
       </div>
-      <p class="small muted">Checked ${ago(p.checkedAt)}${p.stale ? ' — may have changed' : ''}. ${p.anomaly ? '<b>Unusual price change, being checked.</b>' : ''}</p>
+      <p class="small ${p.trusted === false ? 'unsure-line' : 'muted'}" id="pchk">${p.verifyStatus === 'gone' ? `<b>No longer on ${RET[p.retailer]}'s website.</b>` : p.trusted === false ? `Not confirmed with ${RET[p.retailer]} since ${ago(p.checkedAt)} — this price may be out of date. Checking now…` : `✓ Checked ${ago(p.checkedAt)}.`} ${p.anomaly ? '<b>Unusual price change, being checked.</b>' : ''}</p>
       <div class="row" style="margin:12px 0;gap:8px"><button class="btn ${on ? 'ghost' : ''}" id="watch" data-pid="${esc(p.id)}" style="flex:1;white-space:nowrap">${on ? '♥ On your list' : '♡ Add to my list'}</button><button class="btn light icon-btn" id="share" aria-label="Share with friends"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l4.5 4.5-1.4 1.4L13 6.8V15h-2V6.8L8.9 8.9 7.5 7.5zM5 13h2v6h10v-6h2v8H5z"/></svg></button>${p.url ? `<a class="btn light" href="${esc(p.url)}" target="_blank" rel="noopener noreferrer" aria-label="View at ${RET[p.retailer]}">${RET[p.retailer]} ↗</a>` : ''}</div>
       ${d.offers.length > 1 ? `<h2>Same product, other store</h2><div class="group">${d.offers.map((o) => offerRow(o, false, true)).join('')}</div>` : ''}
       <h2>Price history</h2><div class="card">${sparkline(d.history)}</div>
@@ -1011,6 +1012,17 @@ views.product = async (q, id) => {
     $('#share').onclick = async () => (await soc()).shareSheet(p).catch((e) => toast(e.message));
     markLowest();
     productWeb(p, $('#pweb'));
+    const ids = [p.id, ...d.offers.map((o) => o.id).filter((x) => x !== p.id)].slice(0, 4);
+    api('/api/my-list/verify', { method: 'POST', body: { productIds: ids, context: 'product' } }).then((r) => {
+      if (!here()) return;
+      const got = r?.checked || [];
+      if (got.some((x) => x.status === 'changed' || x.status === 'gone')) { pagesChanged(); lowestSeen.clear(); views.product(q, id); return; }
+      const me = got.find((x) => x.id === p.id);
+      const line = $('#pchk');
+      if (line && me && me.status === 'ok') { line.className = 'small muted'; line.textContent = `✓ Checked with ${RET[p.retailer]} just now.`; }
+      else if (line && me && me.status === 'failed') line.textContent = line.textContent.replace(' Checking now…', '');
+      else if (line && !me && p.trusted === false) line.textContent = line.textContent.replace(' Checking now…', '');
+    }).catch(() => {});
   } catch (e) { if (here()) fail(e); }
 };
 /** Admins only: the product's category (decides its Top 20 group and My List category), with a hand fix that pipeline runs keep. */
@@ -1032,7 +1044,9 @@ async function adminCategory(p, el) {
 }
 /** Show "Lowest" on the cheapest price on the product page (our stores and Google Shopping), when there are 2+ to compare. */
 function markLowest() {
-  const els = [...app.querySelectorAll('[data-cents]')].filter((e) => e.dataset.cents !== '');
+  // Unconfirmed prices (not read in the last 24 hours) are never called the lowest and don't count against others.
+  app.querySelectorAll('[data-unsure] .lp').forEach((x) => { x.hidden = true; });
+  const els = [...app.querySelectorAll('[data-cents]')].filter((e) => e.dataset.cents !== '' && !('unsure' in e.dataset));
   // Prices compared: each store row, plus the page's own price when it has no row of its own (only one of our stores).
   const ownRow = !!app.querySelector('.group [data-cents]');
   const n = els.filter((e) => !('self' in e.dataset)).length + (ownRow ? 0 : 1);

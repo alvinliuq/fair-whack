@@ -1219,3 +1219,5 @@ body { padding-bottom: calc(92px + var(--safe-b)); }
 .vline { font-size: 12px; color: var(--ink-3); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .vline.ok { color: #178841; font-weight: 600; }
 .vline.warn { color: var(--warn); }
+.offer .unsure { display: block; color: var(--warn); font-size: 12px; margin-top: 2px; }
+.unsure-line { color: var(--warn); }
