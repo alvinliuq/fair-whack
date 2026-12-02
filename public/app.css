@@ -1158,3 +1158,20 @@ label.row.small input[type="checkbox"] { flex: none; margin-top: 2px; width: 18p
 .grid .tile .name { height: 2.6em; min-height: 0; }
 .grid .tile .foot .price { grid-template-rows: 25px 16px; line-height: 25px; }
 .grid .tile .foot .unit { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; height: 16px; margin-top: 2px; }
+
+/* ===== FW2.3b White header (2026-12-02) ===== */
+/* Top bar on every page: white, purple wordmark, lilac round buttons */
+.topbar { background: #fff; color: var(--ink); border-bottom: 1px solid rgba(91, 43, 224, .08); }
+.topbar .brand { color: var(--grape); }
+.top-btn { background: var(--lilac-soft); color: var(--grape); }
+/* Home greeting + search block: white */
+.hsec.hero { background: #fff; color: var(--ink); }
+.hsec.hero h1 { color: var(--ink); }
+.hsec.hero .lead { color: var(--ink-3); }
+.hsec.home-search { background: #fff; border-bottom: 1px solid rgba(91, 43, 224, .08); }
+.home-search #sf .sb-field input { background-color: #fff; border: 1.5px solid var(--lilac); }
+/* Home rail card: 260 tall (rows 14+3 · 34+4 · 22 · 15 · 18) */
+.hsec .rail .tile > .ret { margin-bottom: 3px; }
+.hsec .rail .tile .name { height: 34px; line-height: 17px; margin-bottom: 4px; }
+.hsec .rail .tile .foot .price { grid-template-rows: 22px 15px 18px; line-height: 22px; }
+.hsec .rail .tile .foot .price small { line-height: 15px; }
