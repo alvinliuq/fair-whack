@@ -963,6 +963,80 @@ async function openScanner() {
   tick();
 }
 
+/** Price history (design B): verdict, Now / Lowest / Usual, then one store's chart at a time with a $ scale on the left. */
+function priceHistory(d) {
+  const hist = d.history || [];
+  if (hist.length < 2) return '<div class="card"><p class="small muted">Price history builds up week by week.</p></div>';
+  const day = (t) => String(t).slice(0, 10);
+  // One point per store per day (the last one recorded that day).
+  const byRet = {};
+  for (const h of hist) {
+    const r = h.product_id.split(':')[0];
+    const m = (byRet[r] ||= new Map());
+    m.set(day(h.captured_at), { t: Date.parse(h.captured_at), c: h.price_cents, d: day(h.captured_at) });
+  }
+  const series = Object.fromEntries(Object.entries(byRet).map(([r, m]) => [r, [...m.values()].sort((a, b) => a.t - b.t)]));
+  const offers = (d.offers || []).filter((o) => o.effective != null);
+  const nowO = offers.find((o) => o.trusted !== false) || offers[0] || d.product;
+  const now = nowO?.effective;
+  const all = [...hist.map((h) => h.price_cents), ...offers.map((o) => o.effective)].filter((c) => c != null);
+  const lowest = Math.min(...all);
+  const lowAt = hist.filter((h) => h.price_cents === lowest).map((h) => h.captured_at).sort().pop();
+  const wases = [...offers.map((o) => o.was), d.product?.was].filter((c) => c != null && c > lowest);
+  const usual = wases.length ? Math.max(...wases) : null;
+  const fmtDay = (t) => new Date(t).toLocaleDateString('en-AU', { day: 'numeric', month: 'short' });
+  const where = nowO?.retailer && RET[nowO.retailer] ? ` at ${RET[nowO.retailer]}` : '';
+  let good = true, head, sub;
+  if (now == null) { head = 'Price history'; sub = ''; good = false; }
+  else if (now <= lowest) { head = 'Lowest price we\'ve seen.'; sub = `${money(now)} now${where}`; }
+  else if (usual && now < usual) { head = 'Good price, not the lowest.'; sub = `${money(now)} now${where} · it was ${money(lowest)}${lowAt ? ` on ${fmtDay(lowAt)}` : ''}`; }
+  else { good = false; head = 'Not the best time to buy.'; sub = `${money(now)} now${where} · it was ${money(lowest)}${lowAt ? ` on ${fmtDay(lowAt)}` : ''}`; }
+  const third = usual ? ['Usual', usual] : ['Highest', Math.max(...all)];
+  // Store tabs: cheapest now first, then any other store with history.
+  const order = [...new Set([...offers.map((o) => o.retailer), ...Object.keys(series)])].filter((r) => series[r]);
+  const pick = order[0];
+  const W = 340, H = 128, L = 42, R = 334, T = 10, B = 100;
+  const chart = (r) => {
+    const pts = series[r];
+    const cs = pts.map((x) => x.c);
+    const steps = [100, 200, 500, 1000, 2000, 2500, 5000, 10000, 20000, 50000, 100000];
+    const span = Math.max(Math.max(...cs) - Math.min(...cs), 100);
+    const step = steps.find((v) => span / v <= 3) || 100000;
+    let lo = Math.floor(Math.min(...cs) / step) * step, hi = Math.ceil(Math.max(...cs) / step) * step;
+    if (hi === lo) { lo -= step; hi += step; }
+    if (lo < 0) lo = 0;
+    const y = (c) => B - ((c - lo) / (hi - lo)) * (B - T);
+    const t0 = pts[0].t, t1 = pts[pts.length - 1].t;
+    const x = (t) => (t1 === t0 ? (L + R) / 2 : L + ((t - t0) / (t1 - t0)) * (R - L));
+    const label = (c) => `$${c % 100 ? (c / 100).toFixed(2) : c / 100}`;
+    const ticks = []; for (let c = lo; c <= hi + 1; c += step) ticks.push(c);
+    const grid = ticks.map((c) => `<line x1="${L}" x2="${W - 2}" y1="${y(c).toFixed(1)}" y2="${y(c).toFixed(1)}" class="${c === lo ? 'base' : ''}"/><text x="${L - 7}" y="${(y(c) + 3.5).toFixed(1)}">${label(c)}</text>`).join('');
+    const xy = pts.map((p) => [x(p.t), y(p.c)]);
+    const line = xy.length > 1 ? `<polyline points="${xy.map(([a, b]) => `${a.toFixed(1)},${b.toFixed(1)}`).join(' ')}"/>` : '';
+    const dots = xy.map(([a, b], i) => `<circle cx="${a.toFixed(1)}" cy="${b.toFixed(1)}" r="${i === xy.length - 1 ? 5 : 3.5}"${i === xy.length - 1 ? ' class="last"' : ''}/>`).join('');
+    const mid = pts.length > 2 ? pts.slice(1, -1).reduce((best, p) => (Math.abs(x(p.t) - (L + R) / 2) < Math.abs(x(best.t) - (L + R) / 2) ? p : best)) : null;
+    const dates = [`<text x="${x(t0).toFixed(1)}" y="122" text-anchor="${t1 === t0 ? 'middle' : 'start'}">${fmtDay(t0)}</text>`];
+    if (mid && x(mid.t) - x(t0) > 70 && x(t1) - x(mid.t) > 70) dates.push(`<text x="${x(mid.t).toFixed(1)}" y="122" text-anchor="middle">${fmtDay(mid.t)}</text>`);
+    if (t1 !== t0) dates.push(`<text x="${x(t1).toFixed(1)}" y="122" text-anchor="end">${fmtDay(t1)}</text>`);
+    const desc = `${RET[r] || r} price: ${pts.map((p) => `${money(p.c)} on ${fmtDay(p.t)}`).join(', ')}`;
+    return `<svg class="ph-chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(desc)}" style="--c: var(--${r}, #5B2BE0)"><g class="grid">${grid}</g><g class="plot">${line}${dots}</g><g class="dates">${dates.join('')}</g></svg>`;
+  };
+  const tabs = order.length > 1 ? `<div class="ph-tabs" role="group" aria-label="Store">${order.map((r) => `<button type="button" data-ph="${r}" aria-pressed="${r === pick}">${esc(RET[r] || r)}</button>`).join('')}</div>` : `<p class="small muted" style="margin:0 0 6px">${esc(RET[pick] || pick)}</p>`;
+  return `<div class="card ph">
+    <div class="ph-verdict ${good ? 'good' : 'meh'}"><span class="ic" aria-hidden="true">${good ? '✓' : '!'}</span><div><b>${head}</b>${sub ? `<br><span>${sub}</span>` : ''}</div></div>
+    <div class="ph-nums">${now != null ? `<div><span>Now</span><b class="num">${money(now)}</b></div>` : ''}<div><span>Lowest</span><b class="num low">${money(lowest)}</b></div><div><span>${third[0]}</span><b class="num">${money(third[1])}</b></div></div>
+    ${tabs}
+    ${order.map((r) => `<div data-phc="${r}"${r === pick ? '' : ' hidden'}>${chart(r)}</div>`).join('')}
+  </div>`;
+}
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-ph]');
+  if (!b) return;
+  const box = b.closest('.ph');
+  box.querySelectorAll('[data-ph]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+  box.querySelectorAll('[data-phc]').forEach((c) => { c.hidden = c.dataset.phc !== b.dataset.ph; });
+});
+
 function sparkline(history) {
   if (history.length < 2) return '<p class="small muted">Price history builds up week by week.</p>';
   const byRet = {};
@@ -1005,7 +1079,7 @@ views.product = async (q, id) => {
       <p class="small ${p.trusted === false ? 'unsure-line' : 'muted'}" id="pchk">${p.verifyStatus === 'gone' ? `<b>No longer on ${RET[p.retailer]}'s website.</b>` : p.trusted === false ? `Not confirmed with ${RET[p.retailer]} since ${ago(p.checkedAt)} — this price may be out of date. Checking now…` : `✓ Checked ${ago(p.checkedAt)}.`} ${p.anomaly ? '<b>Unusual price change, being checked.</b>' : ''}</p>
       <div class="row" style="margin:12px 0;gap:8px"><button class="btn ${on ? 'ghost' : ''}" id="watch" data-pid="${esc(p.id)}" style="flex:1;white-space:nowrap">${on ? '♥ On your list' : '♡ Add to my list'}</button><button class="btn light icon-btn" id="share" aria-label="Share with friends"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l4.5 4.5-1.4 1.4L13 6.8V15h-2V6.8L8.9 8.9 7.5 7.5zM5 13h2v6h10v-6h2v8H5z"/></svg></button>${p.url ? `<a class="btn light" href="${esc(p.url)}" target="_blank" rel="noopener noreferrer" aria-label="View at ${RET[p.retailer]}">${RET[p.retailer]} ↗</a>` : ''}</div>
       ${d.offers.length > 1 ? `<h2>Same product, other store</h2><div class="group">${d.offers.map((o) => offerRow(o, false, true)).join('')}</div>` : ''}
-      <h2>Price history</h2><div class="card">${sparkline(d.history)}</div>
+      <h2>Price history</h2>${priceHistory(d)}
       <div id="pweb"></div>
       ${d.sizes.length ? `<h2>Other sizes</h2><div class="group">${d.sizes.map((o) => `<a class="offer" href="#/p/${encodeURIComponent(o.id)}"><div class="l"><span class="ret ${o.retailer}">${RET[o.retailer]}</span><span class="small">${esc(o.size || o.name)}</span></div><div class="p num">${money(o.effective)}</div><div></div><div class="u num">${esc(unitText(o))}</div></a>`).join('')}</div>` : ''}
       ${d.similar.length ? `<h2>Similar items, by unit price</h2><div class="grid">${d.similar.slice(0, 6).map(tile).join('')}</div>` : ''}
