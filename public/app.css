@@ -1221,3 +1221,21 @@ body { padding-bottom: calc(92px + var(--safe-b)); }
 .vline.warn { color: var(--warn); }
 .offer .unsure { display: block; color: var(--warn); font-size: 12px; margin-top: 2px; }
 .unsure-line { color: var(--warn); }
+
+/* ===== Save amounts (2026-12-03): "Save $X" under the was price wherever a discount is shown ===== */
+.save-line { display: block; font-size: 12px; font-weight: 800; color: #3B1AA8; text-decoration: none; }
+.save-line.inline { display: inline; }
+.offer .note .save-line, .fact .save-line { margin-top: 1px; }
+.fact .save-line { font-size: 13px; }
+.tile .foot .price .save { grid-column: 1 / -1; grid-row: 3; font-style: normal; font-weight: 800; color: #3B1AA8; }
+.tile .foot .price small { grid-column: 1 / -1; }
+/* Home rail card stays 260: rows price (+ Lowest on its right) 22 · was 15 · save 18 */
+.hsec .rail .tile .foot { padding-right: 0; }
+.hsec .rail .tile .foot .price { grid-template-columns: auto 1fr; grid-template-rows: 21px 15px 19px; }
+/* Lowest sits top-aligned on the price row so it clears the heart (and its bell) below it */
+.hsec .rail .tile .foot .price .lp { grid-row: 1; grid-column: 2; align-self: start; justify-self: start; margin: 1px 0 0 5px; font-size: 10px; padding: 1px 5px; line-height: 11px; }
+.hsec .rail .tile .foot .price .save { font-size: 11px; line-height: 15px; align-self: start; padding-top: 1px; }
+/* Grid cards: price 25 · was 16 · save 16, then the unit price; the Browse store page swaps the unit price for the save row */
+.grid .tile .foot .price { grid-template-rows: 25px 16px 16px; }
+.grid .tile .foot .price .save { font-size: 12px; line-height: 16px; }
+body.on-store .grid .tile .foot .unit { display: none; }

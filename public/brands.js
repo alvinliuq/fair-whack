@@ -114,7 +114,7 @@ export async function page(id) {
       <div class="stack">${c.products.map((p) => `<div class="card bprod">
         <div class="bprod-top">${p.image ? `<div class="thumb"><img src="${esc(p.image)}" alt="" loading="lazy" referrerpolicy="no-referrer"></div>` : (p.offers[0] ? thumb(p.offers[0]) : '<div class="thumb"><span class="ph">' + initial(p.name) + '</span></div>')}
           <div class="bprod-n"><b>${esc(p.name)}</b>
-            <div class="small">${esc(c.brand.name)} <b class="num">${money(p.price)}</b>${p.was && p.was > p.price ? ` <s class="muted">${money(p.was)}</s>` : ''}</div>
+            <div class="small">${esc(c.brand.name)} <b class="num">${money(p.price)}</b>${p.was && p.was > p.price ? ` <s class="muted">${money(p.was)}</s> <b class="save-line inline num">Save ${money(p.was - p.price)}</b>` : ''}</div>
             ${p.url ? `<a class="small" href="${go(p.id)}" target="_blank" rel="noopener" data-out>View on ${esc(site)} ↗</a>` : ''}</div>
           ${p.offers[0] ? heart(p.offers[0]) : ''}</div>
         ${p.offers.length ? `<div class="bcompare">${p.cheaperElsewhere ? `<div class="bcheaper">Cheaper at ${esc(RET[p.offers[0].retailer] || p.offers[0].retailer)} right now</div>` : ''}

@@ -31,6 +31,9 @@ const state = { me: null, profile: null, needsProfile: false, meta: null, vapid:
 // ---------- utils ----------
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = (c) => (c == null ? '—' : `$${(c / 100).toFixed(2)}`);
+/** Cents saved against the was price (0 when there is no real discount). */
+const saveC = (p) => (p && p.was != null && p.effective != null && p.was > p.effective ? p.was - p.effective : 0);
+const SAVE = (p, tag = 'span') => (saveC(p) ? `<${tag} class="save-line num">Save ${money(saveC(p))}</${tag}>` : '');
 const unitText = (p) => {
   if (p.unit == null || !p.unitBasis) return p.retailerUnit || '';
   return `${money(p.unit)} / ${p.unitBasis === 'each' ? 'each' : p.unitBasis}`;
@@ -136,7 +139,7 @@ function tile(p) {
     <span class="ret ${p.retailer}">${RET[p.retailer]}</span>
     <div class="name">${esc(p.name)}</div>
     <div class="foot">
-      <div class="price num">${money(p.effective)}${p.was ? `<small>${money(p.was)}</small>` : ''}</div>
+      <div class="price num">${money(p.effective)}${p.was ? `<small>${money(p.was)}</small>` : ''}${saveC(p) ? `<em class="save">Save ${money(saveC(p))}</em>` : ''}</div>
       ${p.multibuy ? `<div class="unit">${esc(p.promoText)} · ${money(p.price)} for 1</div>` : ''}
       <div class="unit num">${esc(unitText(p))}${p.perUse ? ` · ${money(p.perUse)}/use` : ''}</div>
       ${heart(p)}
@@ -147,12 +150,12 @@ function tile(p) {
 const LP = '<span class="lp" hidden>Lowest</span>';
 /** A store's price row. lp: mark the cheapest later with a "Lowest" pill (product page) instead of "Cheapest". */
 function offerRow(o, best, lp = false) {
-  const save = o.saving ? `<span class="note">Save ${money(o.saving)}</span>` : '';
+  const save = saveC(o) ? SAVE(o) : (o.saving ? `<span class="save-line num">Save ${money(o.saving)}</span>` : '');
   const unsure = o.trusted === false ? `<span class="unsure">Not confirmed · ${o.verifyStatus === 'gone' ? 'taken off the store\'s website' : `checked ${ago(o.checkedAt)}`}</span>` : '';
   return `<a class="offer ${best && !lp ? 'best' : ''}" href="#/p/${encodeURIComponent(o.id)}">
     <div class="l"><span class="ret ${o.retailer}">${RET[o.retailer]}</span>${badges(o)}${best && !lp ? '<span class="tag-best">Cheapest</span>' : ''}</div>
     <div class="p num"${lp ? ` data-cents="${o.effective ?? ''}"${o.trusted === false ? ' data-unsure' : ''}` : ''}>${money(o.effective)}${lp ? LP : ''}</div>
-    <div class="note">${o.was ? `was ${money(o.was)} ` : ''}${save}${unsure}</div>
+    <div class="note">${o.was ? `was ${money(o.was)}` : ''}${save}${unsure}</div>
     <div class="u num">${esc(unitText(o))}${o.perUse ? ` · ${money(o.perUse)}/use` : ''}</div>
   </a>`;
 }
@@ -994,7 +997,7 @@ views.product = async (q, id) => {
     app.innerHTML = `
       <div class="hero">${thumb(p)}<div><span class="ret ${p.retailer}">${RET[p.retailer]}</span><h1>${esc(p.name)}</h1><div class="small muted">${esc(p.size || '')}${p.brand ? ` · ${esc(p.brand)}` : ''}</div>${badges(p, { stale: false })}</div></div>
       <div class="facts">
-        <div class="fact"><b class="num" data-cents="${p.effective ?? ''}" data-self${p.trusted === false ? ' data-unsure' : ''}>${money(p.effective)}${LP}</b><span>${p.was ? `was ${money(p.was)}` : 'Current price'}${p.multibuy ? ` · ${esc(p.promoText)}` : ''}</span></div>
+        <div class="fact"><b class="num" data-cents="${p.effective ?? ''}" data-self${p.trusted === false ? ' data-unsure' : ''}>${money(p.effective)}${LP}</b><span>${p.was ? `was ${money(p.was)}` : 'Current price'}${p.multibuy ? ` · ${esc(p.promoText)}` : ''}</span>${SAVE(p)}</div>
         <div class="fact"><b class="num">${esc(unitText(p) || '—')}</b><span>Unit price</span></div>
         ${p.perUse ? `<div class="fact"><b class="num">${money(p.perUse)}</b><span>Per use (${p.uses} uses)</span></div>` : ''}
         ${p.low12 ? `<div class="fact"><b class="num">${money(p.low12)}</b><span>Lowest in ${p.historyWeeks || 12} weeks</span></div>` : ''}
@@ -1251,7 +1254,7 @@ function itemRow(i, sel) {
       <div class="small"><span class="ret ${best.retailer}">${RET[best.retailer]}</span> ${best.special ? (best.promoType === 'half_price' ? '<span class="badge b-half">½ PRICE</span>' : '<span class="badge b-promo">Special</span>') : ''} <span class="muted">· ${MODE_LABEL[i.alertMode]}${i.alertMode === 'target' && i.target ? ` ${money(i.target)}` : ''}</span></div>
       ${checkLine(best)}
       ${new Set(i.offers.map((o) => o.retailer)).size > 1 ? `<span class="same-tag" data-same="${esc(i.id)}">Same product in ${new Set(i.offers.map((o) => o.retailer)).size - 1} other store${new Set(i.offers.map((o) => o.retailer)).size > 2 ? 's' : ''} ›</span>` : ''}</a>
-    <div style="text-align:right"><div class="num" style="font-weight:800">${money(best.effective)}</div>${best.was ? `<div class="small muted num" style="text-decoration:line-through">${money(best.was)}</div>` : ''}</div>
+    <div style="text-align:right"><div class="num" style="font-weight:800">${money(best.effective)}</div>${best.was ? `<div class="small muted num" style="text-decoration:line-through">${money(best.was)}</div>` : ''}${SAVE(best, 'div')}</div>
     ${heart(i.product)}
   </div></div>`;
 }
@@ -1626,7 +1629,7 @@ views.same = async (q, itemId) => {
   const row = (o, hidden) => `<div class="offer same-row ${!hidden && o.id === cheapest.id && d.offers.length > 1 ? 'best' : ''} ${hidden ? 'hidden-row' : ''}">
       <a class="same-main" href="#/p/${encodeURIComponent(o.id)}">${thumb(o)}<span class="l"><span class="ret ${o.retailer}">${RET[o.retailer]}</span>${hidden ? '' : badges(o)}${!hidden && o.id === cheapest.id && d.offers.length > 1 ? '<span class="tag-best">Cheapest</span>' : ''}
         <span class="small">${esc(o.name)}${o.size && !o.name.toLowerCase().includes(String(o.size).toLowerCase()) ? ` · ${esc(o.size)}` : ''}</span>${o.id === p.id ? '<span class="small muted">On your list</span>' : ''}</span></a>
-      <span class="p num">${money(o.effective)}${o.was ? `<small class="muted">was ${money(o.was)}</small>` : ''}<small class="muted">${esc(unitText(o))}</small></span>
+      <span class="p num">${money(o.effective)}${o.was ? `<small class="muted">was ${money(o.was)}</small>` : ''}${SAVE(o, 'small')}<small class="muted">${esc(unitText(o))}</small></span>
       <span class="acts">${hidden ? `<button class="btn small light" data-putback="${esc(o.id)}">Put back</button>` : heart(o)}</span>
     </div>`;
   app.innerHTML = `<a class="back" href="#/lists">‹ My List</a>
@@ -1739,7 +1742,7 @@ async function soc() {
 // FW2.2 "Your Brands, Your Deals" (public/brands.js): Home rail, campaign pages, brand alerts, Admin → Brand deals.
 let brdMod;
 async function brd() {
-  if (!brdMod) { brdMod = await import('/brands.js?v=11'); brdMod.init({ api, esc, toast, app, state, sheet, RET, money, heart, thumb, shrink, pickFile }); }
+  if (!brdMod) { brdMod = await import('/brands.js?v=12'); brdMod.init({ api, esc, toast, app, state, sheet, RET, money, heart, thumb, shrink, pickFile }); }
   return brdMod;
 }
 views.brand = async (q, id) => (await brd()).page(id);
@@ -2113,6 +2116,7 @@ async function route() {
   if (state.me && state.needsProfile && name !== 'welcome' && name !== 'login') { fwGo('#/welcome'); return; }
   document.body.classList.toggle('onboarding', name === 'welcome' && state.needsProfile);
   document.body.classList.toggle('on-search', name === 'search');
+  document.body.classList.toggle('on-store', (name === 'browse' || name === 'deals') && !!parts[1]);
   updateBackBtn();
   const tab = { home: 'home', digest: 'home', deals: 'home', brand: 'home', brands: 'home', browse: 'browse', search: 'search', p: 'search', lists: 'lists', same: 'lists' }[name] || 'more';
   document.querySelectorAll('#tabs a').forEach((a) => a.classList.toggle('on', a.dataset.tab === tab));
