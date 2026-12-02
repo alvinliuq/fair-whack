@@ -1216,7 +1216,7 @@ route('POST', '/api/my-list/items', async ({ env, user, request }) => addItem(en
 
 // ---------- live price check (2 Dec) ----------
 // Products on My List (and the cheapest matching offers shown beside them) are checked against the retailer's own
-// page: when an item is added, and whenever the app is opened. A product checked in the last 15 minutes — by anyone —
+// page: when an item is added, and whenever the app is opened. A product checked in the last hour — by anyone —
 // is not checked again, so reopening the app costs nothing. Results are written to the product, so every list,
 // Home rail and product page shows the corrected price.
 const VERIFY = { perCall: 40, concurrency: 6, deadlineMs: 25000, dailyZyteUsd: 4 };

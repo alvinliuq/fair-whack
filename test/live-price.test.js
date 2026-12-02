@@ -93,7 +93,7 @@ test('verify endpoint: corrects list prices, skips anything checked in the last 
     const lists = (await call('/api/lists')).lists[0].items;
     assert.equal(lists.find((i) => i.product.id === 'jbhifi:2').product.inStock, false);
 
-    // Reopened within 15 minutes: nothing fetched.
+    // Reopened within the hour: nothing fetched.
     const before = fetches;
     r = await call('/api/my-list/verify', {});
     assert.equal(r.checked.length, 0); assert.equal(fetches, before);

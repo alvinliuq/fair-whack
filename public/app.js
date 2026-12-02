@@ -1271,7 +1271,7 @@ function checkLine(o) {
 
 // ----- Live price check (2 Dec) -----
 // My List prices are confirmed on each store's own website: right after an item is added, whenever the app is
-// opened, and when it comes back after 15 minutes away. The server skips anything checked in the last 15 minutes.
+// opened, and when it comes back after 15 minutes away. The server skips anything checked in the last hour.
 const live = { running: null, lastAt: 0 };
 let listQuiet = false;
 function verifyList(productIds) {

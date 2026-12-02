@@ -9,7 +9,7 @@
 // (priceSpecification with validForMemberTier, e.g. Petbarn's member price) are ignored on purpose: the public
 // price is what anyone pays. Pages without that data fall back to itemprop="price" / product:price:amount.
 
-export const VERIFY_TTL_MS = 15 * 60 * 1000; // a product checked in the last 15 minutes is not checked again
+export const VERIFY_TTL_MS = 60 * 60 * 1000; // a product checked in the last hour is not checked again (was 15 min until 2 Dec)
 
 // Shops whose product pages only carry a price after the page runs: go straight to the browser step if direct fails.
 const BROWSER_FIRST = new Set(['decathlon', 'ebgames', 'peto', 'petcircle']);
