@@ -108,8 +108,15 @@ function refreshHearts() {
     b.setAttribute('aria-label', heartLabel(st));
   });
   const w = $('#watch');
-  if (w) { const on = !!savedFor(w.dataset.pid); w.textContent = on ? '♥ On your list' : '♡ Add to my list'; w.classList.toggle('ghost', on); }
+  if (w) { const on = !!savedFor(w.dataset.pid); w.innerHTML = watchInner(on); w.classList.toggle('on', on); w.setAttribute('aria-pressed', on); }
 }
+// Product page actions: one big list button, then a white Share | Store bar (design option C, Dec 2026).
+const SVG_HEART = '<svg class="h" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20s-7-4.4-9.2-8.6C1.3 8.4 3.2 5 6.6 5c2 0 3.4 1.1 4.4 2.6l1 1.4 1-1.4C14 6.1 15.4 5 17.4 5c3.4 0 5.3 3.4 3.8 6.4C19 15.6 12 20 12 20z"/></svg>';
+const SVG_SHARE = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.6 10.5l6.8-4M8.6 13.5l6.8 4"/></svg>';
+const SVG_EXT = '<svg class="ext" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17L17 7M8 7h9v9"/></svg>';
+const watchInner = (on) => on
+  ? `${SVG_HEART}<span>On my list</span><span class="tick" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 12l5 5 9-10"/></svg></span>`
+  : `${SVG_HEART}<span>Add to my list</span>`;
 async function loadSaved() {
   const { saved, twins = [], categories = [], groups = [] } = await api('/api/saved');
   state.listCats = categories; state.catGroups = groups;
@@ -1077,7 +1084,7 @@ views.product = async (q, id) => {
         ${p.low12 ? `<div class="fact"><b class="num">${money(p.low12)}</b><span>Lowest in ${p.historyWeeks || 12} weeks</span></div>` : ''}
       </div>
       <p class="small ${p.trusted === false ? 'unsure-line' : 'muted'}" id="pchk">${p.verifyStatus === 'gone' ? `<b>No longer on ${RET[p.retailer]}'s website.</b>` : p.trusted === false ? `Not confirmed with ${RET[p.retailer]} since ${ago(p.checkedAt)} — this price may be out of date. Checking now…` : `✓ Checked ${ago(p.checkedAt)}.`} ${p.anomaly ? '<b>Unusual price change, being checked.</b>' : ''}</p>
-      <div class="row" style="margin:12px 0;gap:8px"><button class="btn ${on ? 'ghost' : ''}" id="watch" data-pid="${esc(p.id)}" style="flex:1;white-space:nowrap">${on ? '♥ On your list' : '♡ Add to my list'}</button><button class="btn light icon-btn" id="share" aria-label="Share with friends"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l4.5 4.5-1.4 1.4L13 6.8V15h-2V6.8L8.9 8.9 7.5 7.5zM5 13h2v6h10v-6h2v8H5z"/></svg></button>${p.url ? `<a class="btn light" href="${esc(p.url)}" target="_blank" rel="noopener noreferrer" aria-label="View at ${RET[p.retailer]}">${RET[p.retailer]} ↗</a>` : ''}</div>
+      <div class="pactions"><button type="button" class="btn pa-main ${on ? 'on' : ''}" id="watch" data-pid="${esc(p.id)}" aria-pressed="${on}">${watchInner(on)}</button><div class="pa-seg"><button type="button" id="share" aria-label="Share this deal">${SVG_SHARE}<span>Share</span></button>${p.url ? `<a href="${esc(p.url)}" target="_blank" rel="noopener noreferrer" aria-label="View at ${RET[p.retailer]} (opens their website)"><span class="ret ${p.retailer}" aria-hidden="true"></span><span class="nm">${RET[p.retailer]}</span>${SVG_EXT}</a>` : ''}</div></div>
       ${d.offers.length > 1 ? `<h2>Same product, other store</h2><div class="group">${d.offers.map((o) => offerRow(o, false, true)).join('')}</div>` : ''}
       <h2>Price history</h2>${priceHistory(d)}
       <div id="pweb"></div>
