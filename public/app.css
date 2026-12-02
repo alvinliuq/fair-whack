@@ -1180,3 +1180,12 @@ label.row.small input[type="checkbox"] { flex: none; margin-top: 2px; width: 18p
    Root is white so those strips match the white header and tab bar; the lilac page colour lives on body. */
 :root, html { background: #fff; }
 body { background: var(--paper); }
+
+/* My List rows + compare rows: heart 32 (icon 18, bell 15); swipe-remove bin matches it. Product cards keep 38. */
+.list-rows .r .heart, .same-row .acts .heart { flex: 0 0 32px; width: 32px; height: 32px; }
+.list-rows .r .heart svg:not(.bell), .same-row .acts .heart svg:not(.bell) { width: 18px; height: 18px; }
+.list-rows .r .heart.on.alert .bell, .same-row .acts .heart.on.alert .bell { width: 15px; height: 15px; padding: 2.5px; right: -4px; top: -4px; }
+.list-rows .swipe-del { width: 32px; height: 32px; right: 8px; }
+/* Rows clip for the swipe, so keep the heart 8 in from the edge: its alert bell sticks out 4 to the right and must not be cut off */
+.list-rows .swipe > .r.item { padding-right: 8px; }
+.list-rows .swipe-del svg { width: 16px; height: 16px; }
