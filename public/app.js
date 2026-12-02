@@ -1683,7 +1683,7 @@ views.adminbrands = async () => (await brd()).adminPage();
 // Admin → Possible matches in batches (public/admin-matches.js).
 let amMod;
 views.adminmatches = async () => {
-  if (!amMod) { amMod = await import('/admin-matches.js?v=4'); amMod.init({ api, esc, toast, app, state, sheet, RET, money }); }
+  if (!amMod) { amMod = await import('/admin-matches.js?v=5'); amMod.init({ api, esc, toast, app, state, sheet, RET, money }); }
   try { await amMod.page(); } catch (e) { fail(e); }
 };
 views.admincampaign = async (q, id) => (await brd()).campaignEditor(id);
@@ -2098,6 +2098,27 @@ async function route() {
 
 // Tapping Home while already on Home also clears the search bar (no hashchange fires then).
 document.querySelector('#tabs a[data-tab="home"]')?.addEventListener('click', () => resetHomeSearch());
+// Tab bar bubble: slides (with a little squish) to the tapped tab, and follows route changes.
+(() => {
+  const nav = document.getElementById('tabs');
+  if (!nav) return;
+  const b = Object.assign(document.createElement('span'), { className: 'tab-bubble' });
+  b.setAttribute('aria-hidden', 'true');
+  nav.prepend(b);
+  const place = (a, anim) => {
+    if (!a) return;
+    const nr = nav.getBoundingClientRect(), ar = a.getBoundingClientRect();
+    if (!ar.width) return;
+    b.style.width = `${ar.width - 4}px`;
+    b.style.transform = `translateX(${ar.left - nr.left + 2 - nav.clientLeft}px)`;
+    if (anim) { b.classList.remove('go'); void b.offsetWidth; b.classList.add('go'); }
+  };
+  const cur = () => nav.querySelector('a.on');
+  nav.addEventListener('pointerdown', (e) => { const a = e.target.closest('a'); if (a) place(a, true); });
+  new MutationObserver(() => place(cur(), false)).observe(nav, { subtree: true, attributes: true, attributeFilter: ['class'] });
+  addEventListener('resize', () => place(cur(), false));
+  requestAnimationFrame(() => place(cur(), false));
+})();
 // Remember a product opened from search results (Search & Compare, or a store's own search box).
 document.addEventListener('click', (e) => {
   const a = e.target.closest('a[href^="#/p/"]');

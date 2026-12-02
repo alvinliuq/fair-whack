@@ -38,7 +38,7 @@ const CSS = `
 .mgroup .gopt .mhead { margin: 0; font-size: 11.5px; gap: 2px; flex-direction: column; align-items: flex-start; }
 .mgroup .gopt .pair { grid-template-columns: 1fr; }
 .mgroup .hubrow { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
-.mm-bar { position: sticky; bottom: calc(64px + var(--safe-b, 0px)); z-index: 3; display: flex; gap: 8px; align-items: center; padding: 10px 12px; margin: 12px -4px 0; background: var(--ink); color: #fff; border-radius: 14px; box-shadow: 0 6px 20px rgba(27,21,48,.25); }
+.mm-bar { position: sticky; bottom: calc(76px + var(--safe-b, 0px)); z-index: 3; display: flex; gap: 8px; align-items: center; padding: 10px 12px; margin: 12px -4px 0; background: var(--ink); color: #fff; border-radius: 14px; box-shadow: 0 6px 20px rgba(27,21,48,.25); }
 .mm-bar .btn { flex: none; }
 .mm-bar .n { flex: 1; font-weight: 700; font-size: 14px; }
 .mm-big { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
