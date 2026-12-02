@@ -1175,3 +1175,8 @@ label.row.small input[type="checkbox"] { flex: none; margin-top: 2px; width: 18p
 .hsec .rail .tile .name { height: 34px; line-height: 17px; margin-bottom: 4px; }
 .hsec .rail .tile .foot .price { grid-template-rows: 22px 15px 18px; line-height: 22px; }
 .hsec .rail .tile .foot .price small { line-height: 15px; }
+
+/* iPhone paints the page's root colour behind the status bar and home bar (and fades it in iOS 26).
+   Root is white so those strips match the white header and tab bar; the lilac page colour lives on body. */
+:root, html { background: #fff; }
+body { background: var(--paper); }
