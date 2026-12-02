@@ -1239,3 +1239,6 @@ body { padding-bottom: calc(92px + var(--safe-b)); }
 .grid .tile .foot .price { grid-template-rows: 25px 16px 16px; }
 .grid .tile .foot .price .save { font-size: 12px; line-height: 16px; }
 body.on-store .grid .tile .foot .unit { display: none; }
+/* Lowest on Home cards: on the photo, bottom-left (option A) */
+.tile .thumb { position: relative; }
+.tile .thumb .lp-photo { position: absolute; left: 4px; bottom: 4px; margin: 0; font-size: 10.5px; font-weight: 800; padding: 2px 7px; border-radius: 5px; line-height: 1.3; background: var(--lime, #C8F169); color: var(--ink); }

@@ -276,10 +276,10 @@ async function markHomeLowest(el, pool) {
   }
   el.querySelectorAll('a.tile').forEach((a) => {
     const id = decodeURIComponent(a.getAttribute('href').replace('#/p/', ''));
-    const price = a.querySelector('.price');
-    if (!price || !lowestSeen.get(id) || price.querySelector('.lp')) return;
-    price.classList.add('has-lp');
-    price.insertBefore(Object.assign(document.createElement('span'), { className: 'lp', textContent: 'Lowest' }), price.querySelector('small'));
+    // Sits on the photo's bottom-left corner, clear of the price rows and the heart.
+    const ph = a.querySelector('.thumb');
+    if (!ph || !lowestSeen.get(id) || a.querySelector('.lp')) return;
+    ph.append(Object.assign(document.createElement('span'), { className: 'lp lp-photo', textContent: 'Lowest' }));
   });
 }
 function renderMine(el, d) {
