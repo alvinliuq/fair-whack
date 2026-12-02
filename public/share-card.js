@@ -1,7 +1,6 @@
 // Share outside the app (3 Dec): draws the link-preview card (1200x630, iMessage / WhatsApp / Messenger…) and the
 // poster (1080x1800, WeChat / RED) for a shared product. Design agreed 3 Dec: Grape purple card, the sharer's capsule
-// top left, "Join / Fair Whack / & save with / <Name>!" stacked large, a QR code to add the sharer, and the product
-// as a Home-style card (photo, discount tag, price, was price, Save). One store only, never a comparison.
+// top left, "Join / Fair Whack / & save with / <Name>!" stacked large, and the product as a Home-style card (photo, discount tag, price, was price, Save). One store only, never a comparison.
 import { dealOf, money, asOf, firstName } from './share-text.js?v=1';
 
 const C = { pine: '#5B2BE0', deep: '#2E1270', lime: '#C8F169', ink: '#1B1530', ink3: '#6E6880', paper: '#F6F3FF', lilac: '#EEE7FB', red: '#E8341C', white: '#FFFFFF' };
@@ -111,7 +110,7 @@ function productCard(g, s, img, x, y, w, h, k, lang) {
 }
 
 /** Link-preview card, 1200x630. */
-export function drawLinkCard({ snapshot: s, from, qr, img }) {
+export function drawLinkCard({ snapshot: s, from, img }) {
   const cv = document.createElement('canvas'); cv.width = 1200; cv.height = 630;
   const g = cv.getContext('2d');
   const who = firstName(from.name);
@@ -127,7 +126,7 @@ export function drawLinkCard({ snapshot: s, from, qr, img }) {
   g.textAlign = 'left'; g.fillStyle = C.white; g.font = font(700, fit(g, cap, 700, 24, capW - 96)); g.fillText(cap, L + 72, 81);
   g.textBaseline = 'alphabetic';
   // "Join / Fair Whack / & save with / <Name>!"
-  const qrSize = 128, nameMax = R - L - qrSize - 30;
+  const nameMax = R - L; // no QR code on the link card (3 Dec): the page has an Add friend button
   const nameText = `${who}!`;
   const nameSize = fit(g, nameText, 800, 104, nameMax, DISPLAY, 44);
   const block = 64 + 116 + 67 + 6 + nameSize;
@@ -136,15 +135,6 @@ export function drawLinkCard({ snapshot: s, from, qr, img }) {
   g.fillStyle = C.lime; g.font = font(800, fit(g, 'Fair Whack', 800, 116, R - L, DISPLAY), DISPLAY); y += 108; g.fillText('Fair Whack', L - 4, y);
   g.fillStyle = C.white; g.font = font(800, 64, DISPLAY); y += 66; g.fillText('& save with', L, y);
   g.font = font(800, nameSize, DISPLAY); y += 6 + nameSize * 0.92; g.fillText(nameText, L - 2, y);
-  // QR code: scan to add the sharer (bottom right of the left column, level with the name).
-  if (qr) {
-    const qx = R - qrSize, qy = y - qrSize - 26;
-    rr(g, qx - 3, qy - 3, qrSize + 6, qrSize + 6, 14); g.fillStyle = C.lime; g.fill();
-    rr(g, qx, qy, qrSize, qrSize, 12); g.fillStyle = C.white; g.fill();
-    drawQr(g, qr, qx + 8, qy + 8, qrSize - 16, C.deep);
-    g.fillStyle = C.lime; g.font = font(800, fit(g, `Scan to add ${who}`, 800, 16, qrSize + 40)); g.textAlign = 'center';
-    g.fillText(`Scan to add ${who}`, qx + qrSize / 2, qy + qrSize + 24); g.textAlign = 'left';
-  }
   // Footer.
   mark(g, L, 572, 34, C.white, C.pine);
   g.fillStyle = C.white; g.font = font(800, 22, DISPLAY); g.fillText('Fair Whack', L + 44, 598);

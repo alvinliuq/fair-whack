@@ -244,7 +244,7 @@ export async function shareSheet(p) {
         <button class="btn light" id="share-link" disabled><b>Send a link</b><span>iMessage · WhatsApp · Messenger</span></button>
         <button class="btn light" id="share-poster" disabled><b>Make a poster</b><span>WeChat · RED</span></button>
       </div>
-      <p class="small muted" style="margin:8px 0 0">Shows the deal at ${esc(RET[p.retailer])} with today’s date. Friends who scan or join send you a friend request.</p>
+      <p class="small muted" style="margin:8px 0 0">Shows the deal at ${esc(RET[p.retailer])} with today’s date. Friends who join or scan the poster send you a friend request.</p>
     </div>`);
   const f = $('#share-f');
   if (f) f.onsubmit = async (e) => {
@@ -270,7 +270,7 @@ async function prepareOutside(p) {
   let ready = null, posterUrl = null;
   const job = (async () => {
     const link = await api('/api/share-links', { method: 'POST', body: { product_id: p.id } });
-    const { makePictures, toBlob } = await import('/share-card.js?v=1');
+    const { makePictures, toBlob } = await import('/share-card.js?v=2');
     const pics = await makePictures(link, { loadQr: () => loadScript('/vendor/qrcode.js', 'qrcode') });
     if (!link.hasCard) await api(`/api/share-links/${encodeURIComponent(link.id)}/card`, { method: 'PUT', body: { dataUrl: pics.card.toDataURL('image/jpeg', 0.86) } });
     const poster = await toBlob(pics.poster);
