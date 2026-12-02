@@ -251,10 +251,14 @@ export async function shareSheet(p) {
     e.preventDefault();
     const to = [...f.querySelectorAll('input[name=to]:checked')].map((x) => x.value);
     if (!to.length) { toast('Choose at least one friend'); return; }
+    // Sending can take a few seconds (push to each friend): ignore further taps until it's done.
+    const btn = f.querySelector('button');
+    if (btn.disabled) return;
+    btn.disabled = true; btn.textContent = 'Sending…';
     try {
       const r = await api('/api/shares', { method: 'POST', body: { product_id: p.id, to, note: f.note.value } });
       $('#sheet').hidden = true; toast(r.sent === 1 ? 'Sent' : `Sent to ${r.sent} friends`);
-    } catch (err) { toast(err.message); }
+    } catch (err) { toast(err.message); btn.disabled = false; btn.textContent = 'Send to friends'; }
   };
   prepareOutside(p);
 }

@@ -1699,9 +1699,18 @@ route('POST', '/api/shares', async ({ env, user, request }) => {
   const targets = to.filter((id) => ok.includes(id));
   if (!targets.length) throw new HttpError(400, 'You can only share with friends');
   const price = p.cur_price_cents != null ? ` · ${RETAILER_INFO[p.retailer]?.name || p.retailer} $${(p.cur_price_cents / 100).toFixed(2)}` : '';
+  // One share per (sharer, friend, product): sharing the same product again (or a double tap on Send) moves the
+  // existing share to the top instead of adding a copy. The friend is only notified again after 10 minutes.
   for (const t of targets) {
-    const id = uid();
-    await env.DB.prepare('INSERT INTO shares (id, from_user, to_user, product_id, note, created_at) VALUES (?, ?, ?, ?, ?, ?)').bind(id, me.id, t, p.id, note, nowIso()).run();
+    const old = await env.DB.prepare('SELECT id, created_at FROM shares WHERE from_user = ? AND to_user = ? AND product_id = ? ORDER BY created_at DESC LIMIT 1').bind(me.id, t, p.id).first();
+    const id = old?.id || uid();
+    if (old) {
+      await env.DB.prepare('UPDATE shares SET note = COALESCE(?, note), created_at = ?, seen_at = NULL WHERE id = ?').bind(note, nowIso(), id).run();
+      await env.DB.prepare('DELETE FROM shares WHERE from_user = ? AND to_user = ? AND product_id = ? AND id <> ?').bind(me.id, t, p.id, id).run();
+    } else {
+      await env.DB.prepare('INSERT INTO shares (id, from_user, to_user, product_id, note, created_at) VALUES (?, ?, ?, ?, ?, ?)').bind(id, me.id, t, p.id, note, nowIso()).run();
+    }
+    if (old && Date.now() - Date.parse(old.created_at) < 10 * 60e3) continue;
     await notify(env, t, { kind: 'share', title: `${me.name} shared ${p.name}`, body: (note ? `“${note}”` : 'Tap to see prices at every store') + price, url: `/#/shared?s=${id}` });
   }
   return json({ ok: true, sent: targets.length });
@@ -1712,7 +1721,10 @@ route('GET', '/api/shares', async ({ env, user }) => {
   const rows = (await env.DB.prepare(`SELECT s.id AS share_id, s.note, s.created_at AS shared_at, s.seen_at, u.id AS from_id, u.name AS from_name, u.handle AS from_handle,
         ${COLS.split(',').map((c) => 'p.' + c.trim()).join(', ')}
       FROM shares s JOIN users u ON u.id = s.from_user JOIN retailer_product p ON p.id = s.product_id
-      WHERE s.to_user = ? ORDER BY s.created_at DESC LIMIT 60`).bind(user.id).all()).results;
+      WHERE s.to_user = ? ORDER BY s.created_at DESC LIMIT 200`).bind(user.id).all()).results
+    // The same product from the same friend shows once (the newest), even if older copies are still stored.
+    .filter(function (r) { const k = r.from_id + '|' + r.id; if (this.has(k)) return false; this.add(k); return true; }, new Set())
+    .slice(0, 60);
   const canons = [...new Set(rows.map((r) => r.canonical_product_id).filter(Boolean))];
   const twins = new Map();
   for (let i = 0; i < canons.length; i += 80) {
