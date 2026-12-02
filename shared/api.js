@@ -1287,17 +1287,22 @@ route('POST', '/api/my-list/verify', async ({ env, user, request }) => {
   rows.sort((x, y) => (ownSet.has(y.id) - ownSet.has(x.id)) || String(x.verified_at || '').localeCompare(String(y.verified_at || '')));
   const todo = rows.slice(0, VERIFY.perCall);
   const allowZyte = todo.length ? await zyteAllowed(env) : false;
+  // A shop whose pages keep failing (5+ failures and no success in a day) stops using paid Zyte calls for a day.
+  const dayAgo = new Date(Date.now() - 24 * 3600000).toISOString();
+  const blocked = new Set((await env.DB.prepare(`SELECT retailer FROM retailer_product WHERE verified_at >= ? GROUP BY retailer
+      HAVING SUM(CASE WHEN verify_status = 'failed' THEN 1 ELSE 0 END) >= 5 AND SUM(CASE WHEN verify_status IN ('ok', 'changed') THEN 1 ELSE 0 END) = 0`)
+    .bind(dayAgo).all().catch(() => ({ results: [] }))).results.map((r) => r.retailer));
   const started = Date.now(), at = nowIso();
   const out = [];
   let cost = 0, zyteUsed = 0, next = 0;
   const worker = async () => {
     while (next < todo.length && Date.now() - started < VERIFY.deadlineMs) {
       const p = todo[next++];
-      const r = await checkProduct(env, p, { allowZyte });
+      const r = await checkProduct(env, p, { allowZyte: allowZyte && !blocked.has(p.retailer) });
       cost += r.costUsd || 0; if (r.how?.startsWith('zyte')) zyteUsed++;
       const v = verifyStatements(env, p, r, nowIso());
       await env.DB.batch(v.stmts);
-      out.push({ id: p.id, retailer: p.retailer, status: v.status, price: v.price ?? null, before: v.before ?? null, how: r.how });
+      out.push({ id: p.id, retailer: p.retailer, status: v.status, price: v.price ?? null, before: v.before ?? null, how: r.how, ...(r.trail && user.is_admin ? { why: r.trail } : {}) });
     }
   };
   await Promise.all(Array.from({ length: Math.min(VERIFY.concurrency, todo.length) }, worker));

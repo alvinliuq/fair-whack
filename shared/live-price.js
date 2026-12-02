@@ -169,10 +169,12 @@ export async function checkProduct(env, product, { allowZyte = true } = {}) {
   }
   if (BROWSER_FIRST.has(product.retailer) && !attempts.length) attempts.push('direct');
   let lastStatus = 0;
+  const trail = [];
   for (const how of attempts) {
     const r = how === 'direct' ? await direct(url) : await viaZyte(env, url, how === 'zyte-browser');
     if (r.charged) cost += how === 'zyte-browser' ? ZYTE_COST.browser : ZYTE_COST.http;
     lastStatus = r.status;
+    trail.push(`${how}:${r.status}:${r.html ? r.html.length : 0}${r.detail ? `:${String(r.detail).slice(0, 60)}` : ''}${r.html && !/ld\+json/i.test(r.html) ? ':no-ld' : ''}`);
     if (goneStatus(r.status) && how !== 'direct') return { status: 'gone', how, costUsd: cost };
     if (goneStatus(r.status) && how === 'direct') continue; // a 404 to Cloudflare may be a block page: confirm via Zyte
     // Sent back to the shop's home page: the product has been taken down.
@@ -181,7 +183,7 @@ export async function checkProduct(env, product, { allowZyte = true } = {}) {
     const live = readLivePrice(r.html, product);
     if (live) return { status: 'ok', price: live.price, inStock: live.inStock, was: wasPrice(r.html), how, costUsd: cost };
   }
-  return { status: 'failed', how: attempts.at(-1) || 'none', costUsd: cost, httpStatus: lastStatus };
+  return { status: 'failed', how: attempts.at(-1) || 'none', costUsd: cost, httpStatus: lastStatus, trail: trail.join(' ') };
 }
 
 /**
