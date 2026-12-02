@@ -1091,3 +1091,70 @@ label.row.small input[type="checkbox"] { flex: none; margin-top: 2px; width: 18p
 .list-rows .swipe-del svg { width: 19px; height: 19px; }
 .list-rows .swipe-del:active { background: #FFF1F1; }
 .list-rows .swipe:not(.open) .swipe-del { visibility: hidden; }
+
+/* ===== FW2.3 Home layout spec (2026-12-02) ===== */
+/* Home sections alternate lilac / white (empty ones skipped); lilac is #EFEAFF so the bands read clearly */
+.hsec:not(.hero):not(.home-search):not(.alt) { background: #EFEAFF; }
+.hsec.alt { background: #fff; }
+
+/* Greeting + search merged into the purple header */
+.hsec.hero { background: var(--grape); color: #fff; border-bottom: 0; padding: 4px 14px 8px; display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 8px; }
+.hsec.hero h1 { color: #fff; font-size: 20px; margin: 0; }
+.hsec.hero .lead { color: rgba(255, 255, 255, .78); font-size: 12px; margin: 0; }
+.hsec.hero .notice { flex-basis: 100%; }
+.hsec.home-search { background: var(--grape); padding: 0 14px 12px; }
+.hsec.home-search + .hsec { border-top: 0; }
+
+/* Search bar: one 40pt pill everywhere (Home, Search, results); photo + barcode inside on the right */
+#sf.searchbox { position: relative; margin: 8px 0 6px; display: flex; align-items: center; gap: 8px; }
+#sf .sb-field { flex: 1; min-width: 0; position: relative; }
+#sf .sb-field input { height: 40px; border-radius: 20px; border: 1px solid #E6E1EF; padding: 0 84px 0 40px; font-size: 15px;
+  background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='18' height='18' viewBox='0 0 24 24' fill='none' stroke='%231B1530' stroke-width='2.2' stroke-linecap='round'%3E%3Ccircle cx='11' cy='11' r='6.5'/%3E%3Cpath d='M16 16l4.5 4.5'/%3E%3C/svg%3E") no-repeat 14px center; }
+#sf #sb-photo, #sf #sb-scan { position: absolute; top: 2px; width: 36px; height: 36px; border: 0; background: none; border-radius: 50%; }
+#sf #sb-photo svg, #sf #sb-scan svg { width: 21px; height: 21px; }
+#sf #sb-photo { right: 42px; }
+#sf #sb-scan { right: 4px; }
+#sf .sb-back { flex: none; width: 40px; height: 40px; border-radius: 50%; border: 1px solid #E6E1EF; background: #fff; }
+.home-search #sf { margin: 0; }
+.home-search #sf .sb-field input { border: 0; }
+
+/* Filter chips: 30pt, no tick; store chips keep an 8pt colour dot */
+.toggles { gap: 6px; margin-bottom: 6px; }
+.toggle { height: 30px; padding: 0 12px; font-size: 13px; font-weight: 600; border-width: 1px; gap: 5px; border-radius: 15px; }
+.toggle .tick { display: none; }
+.toggle .n { opacity: .7; font-weight: 600; }
+.toggle .sdot { width: 8px; height: 8px; border-radius: 50%; background: var(--c, #999); flex: none; }
+.toggle[aria-pressed="true"] .sdot { box-shadow: 0 0 0 1.5px #fff; }
+.hsec .chips { gap: 6px; }
+.hsec .chips .chip { height: 30px; padding: 0 12px; font-size: 13px; display: inline-flex; align-items: center; border-radius: 15px; }
+
+/* Heart: every product card, 38pt, bottom-right, 10 from the right and bottom edges */
+.tile .foot .heart { width: 38px; height: 38px; right: 10px; bottom: 10px; top: auto; transform: none; }
+.tile .foot { padding-right: 44px; }
+
+/* Price block rows, strictly aligned: 1 price · 2 was price (row kept when empty) · 3 Lowest */
+.tile .foot .price { display: grid; grid-template-columns: auto; justify-items: start; align-items: center; column-gap: 0; }
+.tile .foot .price small { grid-row: 2; margin: 0; flex-basis: auto; }
+.tile .foot .price .lp { grid-row: 3; align-self: end; line-height: 1; }
+
+/* Home rail card: 144 wide, white base, 128 square photo, 255 tall; rows: store · name (2 lines) · price · was · Lowest. No unit price on Home. */
+.hsec .rail { gap: 8px; }
+.hsec .rail > .tile, .hsec .rail.ranked .rank-wrap, .hsec .rail > .shared-tile { flex: 0 0 144px; width: 144px; max-width: none; }
+.hsec .rail .tile { padding: 8px; gap: 0; border-radius: 14px; }
+.hsec .rail .tile .thumb { margin-bottom: 6px; border-radius: 10px; }
+.hsec .rail .tile .badges { top: 12px; left: 12px; right: 12px; }
+.hsec .rail .tile .badge { font-size: 10.5px; padding: 2px 6px; border-radius: 5px; }
+.hsec .rail .tile > .ret { font-size: 11px; padding: 0; background: none; height: 14px; line-height: 14px; margin-bottom: 2px; overflow: hidden; white-space: nowrap; }
+.hsec .rail .tile .name { font-size: 12.5px; line-height: 16.5px; font-weight: 500; height: 33px; min-height: 0; margin-bottom: 3px; }
+.hsec .rail .tile .foot { margin: 0; min-height: 0; display: block; }
+.hsec .rail .tile .foot .unit { display: none; }
+.hsec .rail .tile .foot .price { grid-template-rows: 21px 14px 18px; font-size: 17px; line-height: 21px; }
+.hsec .rail .tile .foot .price small { font-size: 11px; line-height: 14px; }
+.hsec .rail .tile .foot .price .lp { font-size: 10px; padding: 2px 6px; }
+.hsec .rail-end a { width: 96px; min-height: 0; }
+
+/* Browse grid card: 176 wide, same row order, fixed rows; keeps the unit price row */
+.grid .tile > .ret { height: 18px; }
+.grid .tile .name { height: 2.6em; min-height: 0; }
+.grid .tile .foot .price { grid-template-rows: 25px 16px; line-height: 25px; }
+.grid .tile .foot .unit { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; height: 16px; margin-top: 2px; }

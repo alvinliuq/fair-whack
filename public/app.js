@@ -364,7 +364,7 @@ views.home = async () => {
   const upd = updRows.length > 3 ? `${ago(newest)} · ${updRows.length} stores` : updRows.map((r) => `${RET[r.retailer]} ${ago(r.updated)}`).join(' · ');
   app.innerHTML = `
     <section class="hsec hero"><h1>G'day ${esc(state.me.name.split(' ')[0])}</h1>
-      <p class="lead small">${upd ? `Prices updated: ${upd}` : 'Waiting for the first price update.'}</p>
+      <p class="lead small">${upd ? `Prices updated ${upd}` : 'Waiting for the first price update.'}</p>
       ${!standalone && /iPhone|iPad/.test(navigator.userAgent) ? `<a class="notice info" style="display:block;text-decoration:none" href="#/install"><b>Add Fair Whack to your Home Screen</b> to get special alerts on iPhone →</a>` : ''}</section>
     <section class="hsec home-search">${searchBox('')}</section>
     <section class="hsec"><div class="sec-head"><h2>Deals on your list</h2><span id="minepick"></span></div>
@@ -1305,8 +1305,8 @@ const CAT_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 12.6
 function storeToggles(stores, sel) {
   if (stores.length < 2) return '';
   return `<div class="toggles" role="group" aria-label="Stores">
-      <button type="button" class="toggle all" data-store="" aria-pressed="${!sel.length}"><span class="tick" aria-hidden="true">✓</span>All stores</button>
-      ${stores.map((r) => `<button type="button" class="toggle ${r}" data-store="${r}" aria-pressed="${sel.includes(r)}"><span class="tick" aria-hidden="true">✓</span>${RET[r]}</button>`).join('')}
+      <button type="button" class="toggle all" data-store="" aria-pressed="${!sel.length}">All stores</button>
+      ${stores.map((r) => `<button type="button" class="toggle ${r}" data-store="${r}" aria-pressed="${sel.includes(r)}"><span class="sdot" aria-hidden="true"></span>${RET[r]}</button>`).join('')}
     </div>`;
 }
 function bindStoreToggles(el, stores, sel, save) {
@@ -1329,8 +1329,8 @@ function catToggles(cats, counts, sel, total) {
   const shown = cats.filter((c) => counts.get(c));
   if (shown.length < 2) return '';
   return `<div class="toggles cat-toggles" role="group" aria-label="Categories">
-    <button type="button" class="toggle all" data-cat="" aria-pressed="${!sel.length}"><span class="tick" aria-hidden="true">✓</span>All categories <span class="n">${total}</span></button>
-    ${shown.map((c) => `<button type="button" class="toggle" data-cat="${esc(c)}" aria-pressed="${sel.includes(c)}"><span class="tick" aria-hidden="true">✓</span>${esc(c)} <span class="n">${counts.get(c)}</span></button>`).join('')}</div>`;
+    <button type="button" class="toggle all" data-cat="" aria-pressed="${!sel.length}">All categories <span class="n">${total}</span></button>
+    ${shown.map((c) => `<button type="button" class="toggle" data-cat="${esc(c)}" aria-pressed="${sel.includes(c)}">${esc(c)} <span class="n">${counts.get(c)}</span></button>`).join('')}</div>`;
 }
 function bindCatToggles(el, sel, shown, save) {
   el.querySelectorAll('.cat-toggles [data-cat]').forEach((b) => (b.onclick = () => {
