@@ -257,7 +257,9 @@ export async function shareSheet(p) {
     btn.disabled = true; btn.textContent = 'Sending…';
     try {
       const r = await api('/api/shares', { method: 'POST', body: { product_id: p.id, to, note: f.note.value } });
-      $('#sheet').hidden = true; toast(r.sent === 1 ? 'Sent' : `Sent to ${r.sent} friends`);
+      // Show the result on the button for a moment so the tap visibly did something, then close.
+      btn.textContent = r.sent === 1 ? 'Sent ✓' : `Sent to ${r.sent} friends ✓`;
+      setTimeout(() => { $('#sheet').hidden = true; }, 900);
     } catch (err) { toast(err.message); btn.disabled = false; btn.textContent = 'Send to friends'; }
   };
   prepareOutside(p);
