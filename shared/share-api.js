@@ -113,6 +113,8 @@ export function registerShareRoutes(d) {
     const viewerId = await readSession(env, request).catch(() => null);
     let viewer = null;
     if (viewerId) {
+      // People you may know: who opened whose share link.
+      if (viewerId !== l.user_id) await env.DB.prepare('INSERT OR IGNORE INTO share_link_views (link_id, user_id, owner_id, created_at) VALUES (?, ?, ?, ?)').bind(l.id, viewerId, l.user_id, nowIso()).run().catch(() => {});
       const pair = viewerId < l.user_id ? `${viewerId}|${l.user_id}` : `${l.user_id}|${viewerId}`;
       const f = viewerId === l.user_id ? null : await env.DB.prepare('SELECT status, requested_by FROM friendships WHERE pair = ?').bind(pair).first();
       viewer = { self: viewerId === l.user_id, friend: !f ? 'none' : f.status === 'accepted' ? 'friends' : f.status === 'pending' && f.requested_by === viewerId ? 'requested' : 'none' };

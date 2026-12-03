@@ -16,6 +16,7 @@ import { RETAILER_INFO } from './retailers.js';
 import { notify } from './push.js';
 import { registerBrandRoutes } from './brands-api.js';
 import { registerShareRoutes } from './share-api.js';
+import { registerChatRoutes } from './chat-api.js';
 import * as servo from './servo.js';
 import { VERIFY_TTL_MS, checkProduct, applyLive, plausible } from './live-price.js';
 import { ZYTE_MONTHLY_STOP_USD } from './budget.js';
@@ -1214,9 +1215,12 @@ async function addItem(env, user, listId, b) {
   if (!p) throw new HttpError(404, 'Product not found');
   const mode = ALERT_MODES.includes(alert_mode) ? alert_mode : 'any';
   const category = await cleanCategory(env, user.id, b.category);
+  const existed = await env.DB.prepare('SELECT 1 FROM list_items WHERE list_id = ? AND product_id = ?').bind(listId, product_id).first();
   await env.DB.prepare(`INSERT INTO list_items (id, list_id, product_id, alert_mode, target_cents, created_at, category) VALUES (?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(list_id, product_id) DO UPDATE SET alert_mode = excluded.alert_mode, target_cents = excluded.target_cents, category = COALESCE(excluded.category, list_items.category)`)
     .bind(uid(), listId, product_id, mode, Number.isFinite(target_cents) ? Math.round(target_cents) : null, nowIso(), category).run();
+  // A product a friend shared went onto the list: tell them (social loop, 3 Dec).
+  if (!existed) await chat.onListAdd(env, user, product_id).catch((e) => console.error('onListAdd', e));
   return json({ ok: true });
 }
 route('POST', '/api/my-list/items', async ({ env, user, request }) => addItem(env, user, await myListId(env, user.id), await body(request)));
@@ -1583,7 +1587,8 @@ route('GET', '/api/social', async ({ env, user }) => {
     else if (r.status === 'blocked' && r.blocked_by === me.id) out.blocked.push(p);
   }
   const unseen = await env.DB.prepare('SELECT COUNT(*) AS n FROM shares WHERE to_user = ? AND seen_at IS NULL').bind(me.id).first();
-  return json({ me: { id: me.id, name: me.name, handle: me.handle, code: me.friend_code }, ...out, unseenShares: unseen.n });
+  const unreadChats = await chat.unreadChats(env, me.id).catch(() => 0);
+  return json({ me: { id: me.id, name: me.name, handle: me.handle, code: me.friend_code }, ...out, unseenShares: unseen.n, unreadChats });
 });
 
 route('PUT', '/api/social/handle', async ({ env, user, request }) => {
@@ -1710,8 +1715,14 @@ route('POST', '/api/shares', async ({ env, user, request }) => {
     } else {
       await env.DB.prepare('INSERT INTO shares (id, from_user, to_user, product_id, note, created_at) VALUES (?, ?, ?, ?, ?, ?)').bind(id, me.id, t, p.id, note, nowIso()).run();
     }
+    // The share is also a message in the chat with that friend (not again for a double tap within 2 minutes).
+    const pair = pairOf(me.id, t).pair;
+    const dup = await env.DB.prepare("SELECT id FROM chat_messages WHERE pair = ? AND from_user = ? AND kind = 'product' AND product_id = ? AND deleted_at IS NULL AND created_at > ?")
+      .bind(pair, me.id, p.id, new Date(Date.now() - 2 * 60e3).toISOString()).first();
+    if (!dup) await env.DB.prepare("INSERT INTO chat_messages (id, pair, from_user, to_user, kind, body, product_id, created_at) VALUES (?, ?, ?, ?, 'product', ?, ?, ?)")
+      .bind(uid(), pair, me.id, t, note, p.id, nowIso()).run();
     if (old && Date.now() - Date.parse(old.created_at) < 10 * 60e3) continue;
-    await notify(env, t, { kind: 'share', title: `${me.name} shared ${p.name}`, body: (note ? `“${note}”` : 'Tap to see prices at every store') + price, url: `/#/shared?s=${id}` });
+    await notify(env, t, { kind: 'share', title: `${me.name} shared ${p.name}`, body: (note ? `“${note}”` : 'Tap to see prices at every store') + price, url: `/#/chat/${encodeURIComponent(me.id)}` });
   }
   return json({ ok: true, sent: targets.length });
 });
@@ -1872,6 +1883,7 @@ route('POST', '/api/admin/users', async ({ env, user, request }) => {
       db.prepare('DELETE FROM household WHERE user_id = ?').bind(src.id),
       db.prepare('DELETE FROM friendships WHERE a = ? OR b = ?').bind(src.id, src.id),
       db.prepare('DELETE FROM shares WHERE from_user = ? OR to_user = ?').bind(src.id, src.id),
+      ...chatCleanup(db, src.id),
       db.prepare('DELETE FROM notifications WHERE user_id = ?').bind(src.id),
       db.prepare('DELETE FROM match_hidden WHERE user_id = ?').bind(src.id),
       // Search counts stay (they feed the popular searches) but no longer point at a person.
@@ -1916,6 +1928,7 @@ route('POST', '/api/admin/users', async ({ env, user, request }) => {
     db.prepare('UPDATE OR IGNORE match_hidden SET user_id = ? WHERE user_id = ?').bind(dst.id, src.id),
     db.prepare('DELETE FROM match_hidden WHERE user_id = ?').bind(src.id),
     db.prepare('DELETE FROM friendships WHERE a = ? OR b = ?').bind(src.id, src.id),
+    ...chatCleanup(db, src.id),
     db.prepare('UPDATE user_reports SET user_id = ? WHERE user_id = ?').bind(dst.id, src.id),
     // Keep the earlier join date and the later activity; fill in the profile if the target never did theirs.
     db.prepare(`UPDATE users SET created_at = MIN(created_at, ?), last_active_at = NULLIF(MAX(COALESCE(last_active_at, ''), COALESCE(?, '')), ''),
@@ -2142,6 +2155,19 @@ registerBrandRoutes({ route, json, HttpError, body, nowIso, uid, selectIn, COLS,
   ensureSocial, notify, readSession, CATEGORY_LIST });
 
 // ---------- Share outside the app: link cards and posters (shared/share-api.js, 3 Dec) ----------
+// Chats between friends (social loop P1, 3 Dec): shared/chat-api.js. Fills in chat.unreadChats and chat.onListAdd.
+const chat = { route, json, HttpError, body, nowIso, uid, COLS, pub, ACT, sortOffers, ensureSocial, requestFriend, notify };
+registerChatRoutes(chat);
+/** A removed or merged-away tester's chats go (friendships end either way). */
+function chatCleanup(db, id) {
+  return [
+    db.prepare('DELETE FROM chat_reactions WHERE user_id = ? OR message_id IN (SELECT id FROM chat_messages WHERE from_user = ? OR to_user = ?)').bind(id, id, id),
+    db.prepare('DELETE FROM chat_messages WHERE from_user = ? OR to_user = ?').bind(id, id),
+    db.prepare('DELETE FROM chat_reads WHERE user_id = ?').bind(id),
+    db.prepare('DELETE FROM share_link_views WHERE user_id = ? OR owner_id = ?').bind(id, id),
+    db.prepare('DELETE FROM friend_suggest_hidden WHERE user_id = ? OR other_id = ?').bind(id, id),
+  ];
+}
 registerShareRoutes({ route, json, HttpError, body, nowIso, COLS, pub, ACT, ensureSocial, requestFriend, readSession, verifyOne });
 
 // ---------- entry ----------

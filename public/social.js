@@ -39,8 +39,9 @@ export async function meSheet() {
     <div class="card menu">
       <a href="#/account"><span class="ic">👤</span><span>My account<span class="sub">Name and User ID</span></span></a>
       <a href="#/profile"><span class="ic">📋</span><span>My profile<span class="sub">You and your family, fuel, bills</span></span></a>
+      <a href="#/chats"><span class="ic">💬</span><span>Chats ${badge(s?.unreadChats)}<span class="sub">Messages and products from friends</span></span></a>
       <a href="#/friends"><span class="ic">🧑‍🤝‍🧑</span><span>My friends ${badge(s?.incoming.length)}<span class="sub">Your QR code · add friends · requests</span></span></a>
-      <a href="#/shared"><span class="ic">🎁</span><span>Shared with you ${badge(s?.unseenShares)}<span class="sub">Products your friends sent</span></span></a>
+      <a href="#/shared"><span class="ic">🎁</span><span>Shared with you<span class="sub">Products your friends sent</span></span></a>
       <a href="#/following"><span class="ic">🏷️</span><span>Brands you follow<span class="sub">Their current deals · unfollow</span></span></a>
       ${state.me.isAdmin ? '<a href="#/admin"><span class="ic">🛠️</span><span>Admin<span class="sub">Spend, data runs, match review, testers</span></span></a>' : ''}
       <button id="me-out"><span class="ic">↩︎</span><span>Sign out</span></button>
@@ -52,10 +53,10 @@ export async function meSheet() {
 
 const initials = (n) => String(n || '?').split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
 
-/** Friend requests + unseen shares: the dot on the Me button. */
+/** Friend requests + unread chat messages (shared products included): the dot on the Me button. */
 export async function refreshBadge() {
   const s = await socialData(true).catch(() => null);
-  const n = s ? s.incoming.length + s.unseenShares : 0;
+  const n = s ? s.incoming.length + (s.unreadChats ?? s.unseenShares) : 0;
   const b = $('#me-btn');
   if (b) { b.dataset.count = n ? String(n) : ''; b.setAttribute('aria-label', n ? `Me, ${n} new` : 'Me'); }
   return s;
@@ -82,13 +83,15 @@ export async function friendsPage() {
       <div class="qr-t"><b>User ID: ${esc(s.me.handle)}</b><span class="small muted">Friends scan this code, or add you by your User ID. You'll be asked before anyone is added.</span>
         <div class="row" style="gap:6px;margin-top:8px;flex-wrap:wrap"><button class="btn small" id="scan">Scan a friend's code</button><button class="btn small light" id="byname">Add by User ID</button><button class="btn small light" id="sharecode">Send my link</button></div></div>
     </div>
+    <div id="pymk"></div>
     ${s.incoming.length ? `<h2>Requests</h2><div class="card list-rows">${s.incoming.map((p) => person(p, `<button class="btn small" data-accept="${esc(p.id)}">Accept</button><button class="btn small light" data-decline="${esc(p.id)}">Decline</button>`)).join('')}</div>` : ''}
     <h2>Your friends ${s.friends.length ? `<span class="small muted">${s.friends.length}</span>` : ''}</h2>
-    ${s.friends.length ? `<div class="card list-rows">${s.friends.map((p) => person(p, `<button class="linkbtn small" data-manage="${esc(p.id)}" data-name="${esc(p.name)}">Manage</button>`)).join('')}</div>`
+    ${s.friends.length ? `<div class="card list-rows">${s.friends.map((p) => person(p, `<a class="btn small light" href="#/chat/${encodeURIComponent(p.id)}">Chat</a><button class="linkbtn small" data-manage="${esc(p.id)}" data-name="${esc(p.name)}">Manage</button>`)).join('')}</div>`
       : '<div class="empty"><b>No friends yet</b>Show your QR code to someone, or add them by User ID.</div>'}
     ${s.outgoing.length ? `<h2>Waiting for them to accept</h2><div class="card list-rows">${s.outgoing.map((p) => person(p, `<button class="linkbtn small" data-decline="${esc(p.id)}">Cancel</button>`)).join('')}</div>` : ''}
     ${s.blocked.length ? `<h2>Blocked</h2><div class="card list-rows">${s.blocked.map((p) => person(p, `<button class="linkbtn small" data-decline="${esc(p.id)}">Unblock</button>`)).join('')}</div>` : ''}
     <p class="small muted center" style="margin-top:16px"><button class="linkbtn small" id="newcode">Make a new QR code</button> · the old code and link stop working.</p>`;
+  suggestions($('#pymk'), () => { invalidate(); friendsPage(); refreshBadge(); });
   qrSvg(addLink(s.me.code)).then((svg) => { $('#qr').innerHTML = svg; }).catch(() => { $('#qr').innerHTML = `<div class="small muted center">QR code unavailable here.<br>User ID: <b>${esc(s.me.handle)}</b></div>`; });
   const done = (msg) => { invalidate(); toast(msg); friendsPage(); refreshBadge(); };
   app.onclick = async (e) => {
@@ -325,10 +328,12 @@ export async function sharedPage() {
     ${d.shares.length ? `<div class="card list-rows shared-list">${d.shares.map((s) => `<div class="r share ${s.seen ? '' : 'new'}">
         <a class="share-main" href="#/p/${encodeURIComponent(s.best.id)}">${thumb(s.best)}<span class="n"><b>${esc(s.product.name)}</b>
           <span class="small"><span class="ret ${s.best.retailer}">${RET[s.best.retailer]}</span> <b class="num">${money(s.best.effective)}</b>${s.stores > 1 ? ` <span class="muted">· cheapest of ${s.stores} stores</span>` : ''}</span>
-          <span class="small muted">From ${esc(s.from.name)} · ${ago(s.sharedAt)}${s.note ? ` · “${esc(s.note)}”` : ''}</span></span></a>
+          <span class="small muted">From <span class="from-chat" data-chat="${esc(s.from.id)}">${esc(s.from.name)}</span> · ${ago(s.sharedAt)}${s.note ? ` · “${esc(s.note)}”` : ''}</span></span></a>
         ${heart(s.best)}<button class="linkbtn small" data-del="${esc(s.id)}" aria-label="Remove">✕</button></div>`).join('')}</div>`
       : '<div class="empty"><b>Nothing shared yet</b>When friends share a product with you, it shows up here.</div>'}`;
   app.onclick = async (e) => {
+    const c = e.target.closest('[data-chat]');
+    if (c) { e.preventDefault(); window.fwGo(`#/chat/${encodeURIComponent(c.dataset.chat)}`); return; }
     const b = e.target.closest('[data-del]');
     if (!b) return;
     e.preventDefault();
@@ -345,4 +350,275 @@ export async function homeRail(el) {
   if (!recent.length) { el.innerHTML = ''; return; }
   el.innerHTML = `<div class="sec-head"><h2>Shared with you</h2><a href="#/shared">See all ›</a></div>
     <div class="rail" tabindex="0" aria-label="Products friends shared, swipe for more">${recent.map((s) => `<div class="shared-tile">${tile(s.best)}<div class="from small ${s.seen ? 'muted' : ''}">${s.seen ? '' : '<b class="dot"></b>'}From ${esc(s.from.name)}${s.note ? `: “${esc(s.note)}”` : ''}</div></div>`).join('')}</div>`;
+}
+
+// ---------- Chats (social loop P1, 3 Dec) ----------
+// Me → Chats: one chat per friend. Shared products are messages: add to your list in one tap, react
+// (👍 good deal · 🛒 want it · ✅ bought it). The sharer sees when their find goes onto your list.
+const REACT = [['like', '👍', 'Good deal'], ['want', '🛒', 'Want it'], ['bought', '✅', 'Bought it']];
+const REACT_SAID = { like: 'thinks it’s a good deal', want: 'wants it too', bought: 'bought it' };
+const saveOf = (p) => (p?.was && p.effective != null && p.was > p.effective ? p.was - p.effective : 0);
+
+/** People you may know (friends page and chats page). */
+async function suggestions(el, changed) {
+  const { api, esc, toast } = ctx;
+  if (!el) return;
+  const d = await api('/api/friends/suggestions').catch(() => ({ people: [] }));
+  if (!d.people.length || !el.isConnected) { el.innerHTML = ''; return; }
+  const why = (p) => (p.openedMine ? 'Opened a deal you shared' : p.openedTheirs ? 'Shared a deal you opened' : `${p.mutual} mutual friend${p.mutual === 1 ? '' : 's'}`);
+  el.innerHTML = `<div class="sec-head"><h2>People you may know</h2></div>
+    <div class="rail pymk" tabindex="0" aria-label="People you may know, swipe for more">${d.people.map((p) => `<div class="pymk-card" data-id="${esc(p.id)}">
+      <button class="x" data-hide="${esc(p.id)}" aria-label="Not now">✕</button>
+      <span class="avatar big">${esc(initials(p.name))}</span><b>${esc(p.name)}</b><span class="small muted">${esc(why(p))}</span>
+      <button class="btn small" data-add="${esc(p.id)}">Add friend</button></div>`).join('')}</div>`;
+  el.onclick = async (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    e.stopPropagation();
+    try {
+      if (b.dataset.hide) { await api(`/api/friends/suggestions/${encodeURIComponent(b.dataset.hide)}/hide`, { method: 'POST' }); b.closest('.pymk-card').remove(); if (!el.querySelector('.pymk-card')) el.innerHTML = ''; }
+      else if (b.dataset.add) {
+        const r = await api(`/api/friends/suggestions/${encodeURIComponent(b.dataset.add)}/add`, { method: 'POST' });
+        toast(r.status === 'friends' ? 'You are now friends' : 'Request sent');
+        changed?.();
+      }
+    } catch (err) { toast(err.message); }
+  };
+}
+
+export async function chatsPage() {
+  const { app, esc, api, ago } = ctx;
+  app.innerHTML = '<h1>Chats</h1><p class="muted">Loading…</p>';
+  const d = await api('/api/chats');
+  app.innerHTML = `<h1>Chats</h1>
+    ${d.chats.length ? `<div class="card list-rows chats">${d.chats.map((c) => `<a class="r chat-row ${c.unread ? 'new' : ''}" href="#/chat/${encodeURIComponent(c.friend.id)}">
+        <span class="avatar">${esc(initials(c.friend.name))}</span>
+        <span class="n"><span class="top"><b>${esc(c.friend.name)}</b>${c.last ? `<span class="small muted">${ago(c.last.at)}</span>` : ''}</span>
+          <span class="small ${c.unread ? '' : 'muted'} last">${c.last ? esc(c.last.text) : 'Say hi, or share a find'}</span></span>
+        ${c.unread ? `<span class="pill">${c.unread}</span>` : ''}</a>`).join('')}</div>`
+      : '<div class="empty"><b>No chats yet</b>Add friends to chat and share good finds. <a href="#/friends">Add friends</a></div>'}
+    <div id="pymk"></div>
+    <p class="small muted center" style="margin-top:14px">Only friends can message you. <a href="#/friends">My friends</a></p>`;
+  suggestions($('#pymk'), () => { invalidate(); chatsPage(); });
+}
+
+let poll = null;
+function stopPoll() { if (poll) { clearInterval(poll); poll = null; } }
+addEventListener('fw:navigate', stopPoll);
+
+export async function chatPage(friendId) {
+  const { app, esc, api, toast, state } = ctx;
+  stopPoll();
+  app.innerHTML = '<p class="muted">Loading…</p>';
+  let d;
+  try { d = await api(`/api/chats/${encodeURIComponent(friendId)}?read=1`); }
+  catch (e) { app.innerHTML = `<div class="empty"><b>Can't open this chat</b>${esc(e.message)}<p><a href="#/friends">My friends</a></p></div>`; return; }
+  const hash = location.hash;
+  const friend = d.friend;
+  const msgs = new Map(d.messages.map((m) => [m.id, m]));
+  let lastAt = d.now, theirReadAt = d.theirReadAt, more = d.more;
+  app.innerHTML = `<div class="chat-head"><span class="avatar">${esc(initials(friend.name))}</span><div class="t"><b>${esc(friend.name)}</b><span class="small muted">User ID: ${esc(friend.handle || '')}</span></div>
+      <button class="linkbtn chat-menu" aria-label="More options">•••</button></div>
+    <div class="chat-log" id="log" aria-live="polite">${more ? '<button class="linkbtn small older" id="older">Show earlier messages</button>' : ''}<div id="msgs"></div></div>
+    <form class="chat-compose" id="compose">
+      <button type="button" class="plus" id="pick" aria-label="Share a product from My List">＋</button>
+      <textarea name="t" rows="1" maxlength="500" placeholder="Message ${esc(friend.name)}" aria-label="Message"></textarea>
+      <button class="send" aria-label="Send"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 20l18-8L3 4v6l12 2-12 2z"/></svg></button>
+    </form>`;
+  document.body.classList.add('on-chat');
+  addEventListener('fw:navigate', () => document.body.classList.remove('on-chat'), { once: true });
+  const box = $('#msgs');
+  const nearBottom = () => window.innerHeight + window.scrollY >= document.body.scrollHeight - 120;
+  const draw = (keepScroll) => {
+    const atBottom = !keepScroll || nearBottom();
+    const list = [...msgs.values()].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    const lastMine = [...list].reverse().find((m) => m.mine && !m.deleted && m.kind !== 'added');
+    let prev = null;
+    box.innerHTML = list.map((m) => {
+      const gap = !prev || Date.parse(m.createdAt) - Date.parse(prev.createdAt) > 3600e3 ? `<div class="chat-time">${when(m.createdAt)}</div>` : '';
+      prev = m;
+      const seen = m === lastMine && theirReadAt && theirReadAt >= m.createdAt ? '<div class="seen">Seen</div>' : '';
+      return gap + bubble(m, friend) + seen;
+    }).join('');
+    ctx.refreshHearts?.();
+    if (atBottom) requestAnimationFrame(() => window.scrollTo(0, document.body.scrollHeight));
+  };
+  draw();
+  const markRead = () => api(`/api/chats/${encodeURIComponent(friendId)}?after=${encodeURIComponent(new Date().toISOString())}&read=1`).then(() => { invalidate(); refreshBadge(); }).catch(() => {});
+  markRead();
+  // While the chat is open: new messages every 4 seconds (and when the app comes back to the front).
+  const tick = async () => {
+    if (location.hash !== hash || document.hidden) return;
+    try {
+      const r = await api(`/api/chats/${encodeURIComponent(friendId)}?after=${encodeURIComponent(lastAt)}&read=1`);
+      if (location.hash !== hash) return;
+      let changed = r.theirReadAt !== theirReadAt;
+      lastAt = r.now; theirReadAt = r.theirReadAt;
+      for (const m of r.messages) { if (!msgs.has(m.id)) changed = true; msgs.set(m.id, m); }
+      for (const [id, rx] of Object.entries(r.reactions || {})) { const m = msgs.get(id); if (m && (m.reactions.mine !== rx.mine || m.reactions.theirs !== rx.theirs)) { m.reactions = rx; changed = true; } }
+      for (const m of msgs.values()) if (m.reactions.theirs && !r.reactions?.[m.id] && Date.parse(m.createdAt) > Date.now() - 14 * 86400e3) { m.reactions.theirs = null; changed = true; }
+      if (r.messages.length) { draw(true); if (r.messages.some((m) => !m.mine)) { invalidate(); refreshBadge(); } }
+      else if (changed) draw(true);
+    } catch { /* offline: try again next tick */ }
+  };
+  poll = setInterval(tick, 4000);
+  const ta = $('#compose textarea');
+  const grow = () => { ta.style.height = 'auto'; ta.style.height = Math.min(120, ta.scrollHeight) + 'px'; };
+  ta.addEventListener('input', grow);
+  ta.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && matchMedia('(hover: hover)').matches) { e.preventDefault(); $('#compose').requestSubmit(); } });
+  const send = async (payload) => {
+    const r = await api(`/api/chats/${encodeURIComponent(friendId)}`, { method: 'POST', body: payload });
+    msgs.set(r.message.id, r.message); draw();
+  };
+  $('#compose').onsubmit = async (e) => {
+    e.preventDefault();
+    const text = ta.value.trim();
+    if (!text) return;
+    const btn = $('#compose .send');
+    if (btn.disabled) return;
+    btn.disabled = true;
+    try { await send({ text }); ta.value = ''; grow(); } catch (err) { toast(err.message); } finally { btn.disabled = false; ta.focus(); }
+  };
+  $('#pick').onclick = () => pickFromList(friend, (p, note) => send({ product_id: p.id, text: note }));
+  $('.chat-menu').onclick = () => chatMenu(friend);
+  $('#older')?.addEventListener('click', async (e) => {
+    const first = [...msgs.values()].sort((a, b) => a.createdAt.localeCompare(b.createdAt))[0];
+    const r = await api(`/api/chats/${encodeURIComponent(friendId)}?before=${encodeURIComponent(first.createdAt)}`).catch((err) => { toast(err.message); return null; });
+    if (!r) return;
+    for (const m of r.messages) msgs.set(m.id, m);
+    if (!r.more) e.target.remove();
+    const h = document.body.scrollHeight;
+    draw(true);
+    window.scrollTo(0, document.body.scrollHeight - h);
+  });
+  $('#log').onclick = async (e) => {
+    const rb = e.target.closest('[data-react]');
+    if (rb) {
+      e.preventDefault();
+      const m = msgs.get(rb.dataset.msg);
+      const emoji = m.reactions.mine === rb.dataset.react ? null : rb.dataset.react;
+      try { await api(`/api/chat-messages/${encodeURIComponent(m.id)}/react`, { method: 'POST', body: { emoji } }); m.reactions.mine = emoji; draw(true); } catch (err) { toast(err.message); }
+      return;
+    }
+    const bub = e.target.closest('.bubble[data-msg]');
+    if (bub && !e.target.closest('a, button')) messageMenu(msgs.get(bub.dataset.msg), friend, () => draw(true));
+  };
+}
+
+const when = (iso) => {
+  const d = new Date(iso), now = new Date();
+  const t = d.toLocaleTimeString('en-AU', { hour: 'numeric', minute: '2-digit' });
+  if (d.toDateString() === now.toDateString()) return t;
+  const y = new Date(now); y.setDate(now.getDate() - 1);
+  if (d.toDateString() === y.toDateString()) return `Yesterday ${t}`;
+  return `${d.toLocaleDateString('en-AU', { weekday: 'short', day: 'numeric', month: 'short' })} ${t}`;
+};
+
+function bubble(m, friend) {
+  const { esc, RET, money, thumb } = ctx;
+  if (m.deleted) return `<div class="msg ${m.mine ? 'me' : 'them'}"><div class="bubble gone">Message deleted</div></div>`;
+  if (m.kind === 'added') {
+    const name = m.product?.name || 'your find';
+    return `<div class="chat-note">💜 ${m.mine ? `You added ${esc(name)} to your list` : `${esc(friend.name)} added ${esc(name)} to their list`}</div>`;
+  }
+  if (m.kind === 'product' && m.best) {
+    const b = m.best, save = saveOf(b);
+    const card = `<a class="chat-prod" href="#/p/${encodeURIComponent(b.id)}">${thumb(b)}<span class="n"><b>${esc(m.product.name)}</b>
+        <span class="small"><span class="ret ${b.retailer}">${RET[b.retailer] || b.retailer}</span> <b class="num">${money(b.effective)}</b>${b.was && save ? ` <s class="muted num">${money(b.was)}</s>` : ''}</span>
+        ${save ? `<span class="save-line num">Save ${money(save)}</span>` : ''}${m.stores > 1 ? `<span class="small muted">Cheapest of ${m.stores} stores today</span>` : ''}</span></a>`;
+    const add = m.mine ? '' : `<button type="button" class="chat-add" data-heart="${esc(b.id)}"><span class="off">＋ Add to My List</span><span class="on">✓ On your list</span></button>`;
+    const reacts = m.mine
+      ? (m.reactions.theirs ? `<div class="their-react">${REACT.find((r) => r[0] === m.reactions.theirs)?.[1] || ''} ${esc(friend.name)} ${REACT_SAID[m.reactions.theirs] || ''}</div>` : '')
+      : `<div class="reacts">${REACT.map(([k, e, label]) => `<button type="button" class="react ${m.reactions.mine === k ? 'on' : ''}" data-react="${k}" data-msg="${esc(m.id)}" aria-pressed="${m.reactions.mine === k}">${e} ${label}</button>`).join('')}</div>`;
+    ctx.state.products?.set(b.id, b);
+    return `<div class="msg ${m.mine ? 'me' : 'them'}"><div class="bubble prod" data-msg="${esc(m.id)}">${m.mine ? '<span class="lbl small">You shared</span>' : '<span class="lbl small">Shared with you</span>'}${card}${m.text ? `<div class="note">${esc(m.text)}</div>` : ''}${add}</div>${reacts}</div>`;
+  }
+  return `<div class="msg ${m.mine ? 'me' : 'them'}"><div class="bubble" data-msg="${esc(m.id)}">${esc(m.text || '')}</div></div>`;
+}
+
+function messageMenu(m, friend, redraw) {
+  const { sheet, api, toast } = ctx;
+  if (!m || m.deleted) return;
+  if (m.mine) {
+    sheet(`<div class="card menu"><button data-act="del"><span class="ic">🗑️</span><span>Delete message<span class="sub">${ctx.esc(friend.name)} will see “Message deleted”</span></span></button></div>`);
+    $('#sheet [data-act=del]').onclick = async () => {
+      if (!confirm('Delete this message?')) return;
+      try { await api(`/api/chat-messages/${encodeURIComponent(m.id)}`, { method: 'DELETE' }); m.deleted = true; m.text = null; $('#sheet').hidden = true; redraw(); } catch (e) { toast(e.message); }
+    };
+  } else reportSheet(friend, m.id);
+}
+
+function chatMenu(friend) {
+  const { sheet, api, toast, esc } = ctx;
+  sheet(`<h3>${esc(friend.name)}</h3><div class="card menu">
+    <button data-act="report"><span class="ic">🚩</span><span>Report<span class="sub">Tell us about spam or anything not OK</span></span></button>
+    <button data-act="block"><span class="ic">⛔</span><span>Block<span class="sub">Ends the chat. They can't message or add you</span></span></button></div>`);
+  $('#sheet [data-act=report]').onclick = () => reportSheet(friend);
+  $('#sheet [data-act=block]').onclick = async () => {
+    if (!confirm(`Block ${friend.name}? The chat ends and they can't send you messages or requests.`)) return;
+    try { await api(`/api/friends/${encodeURIComponent(friend.id)}/block`, { method: 'POST' }); invalidate(); $('#sheet').hidden = true; toast('Blocked'); window.fwGo('#/chats', { replace: true }); } catch (e) { toast(e.message); }
+  };
+}
+
+function reportSheet(friend, messageId) {
+  const { sheet, api, toast, esc } = ctx;
+  sheet(`<h3>Report ${messageId ? 'this message' : esc(friend.name)}</h3><p class="small muted" style="margin-top:-4px">The Fair Whack team will look at it. ${esc(friend.name)} isn't told who reported.</p>
+    <form id="rep" class="stack">
+      ${[['spam', 'Spam or selling'], ['harassment', 'Harassment or bullying'], ['inappropriate', 'Inappropriate content'], ['other', 'Something else']].map(([v, l]) => `<label class="pill"><input type="radio" name="reason" value="${v}" required><span>${l}</span></label>`).join('')}
+      <input name="note" maxlength="300" placeholder="Anything else (optional)" style="width:100%">
+      <button class="btn" style="width:100%">Send report</button>
+      <label class="small row" style="gap:8px"><input type="checkbox" name="block"> Also block ${esc(friend.name)}</label>
+    </form>`);
+  $('#rep').onsubmit = async (e) => {
+    e.preventDefault();
+    const f = e.target;
+    try {
+      await api(`/api/chats/${encodeURIComponent(friend.id)}/report`, { method: 'POST', body: { reason: f.reason.value, note: f.note.value, message_id: messageId || null } });
+      if (f.block.checked) { await api(`/api/friends/${encodeURIComponent(friend.id)}/block`, { method: 'POST' }); invalidate(); }
+      $('#sheet').hidden = true; toast('Thanks — report sent');
+      if (f.block.checked) window.fwGo('#/chats', { replace: true });
+    } catch (err) { toast(err.message); }
+  };
+}
+
+/** ＋ in the chat: share something from My List. */
+async function pickFromList(friend, onPick) {
+  const { sheet, api, esc, toast, thumb, RET, money } = ctx;
+  sheet(`<h3>Share from My List</h3><p class="muted">Loading…</p>`);
+  let items = [];
+  try { items = (await api('/api/lists')).lists[0]?.items || []; } catch (e) { toast(e.message); }
+  const sh = $('#sheet');
+  if (sh.hidden) return;
+  sheet(`<h3>Share from My List</h3>
+    ${items.length ? `<input id="pk-note" maxlength="200" placeholder="Add a note (optional)" style="width:100%;margin:0 0 8px">
+      <div class="card list-rows pick-list">${items.map((it) => `<button type="button" class="r pick" data-pid="${esc(it.best.id)}">${thumb(it.best)}<span class="n"><b>${esc(it.product.name)}</b><span class="small"><span class="ret ${it.best.retailer}">${RET[it.best.retailer] || ''}</span> <b class="num">${money(it.best.effective)}</b></span></span><span class="go">Send</span></button>`).join('')}</div>`
+      : '<div class="empty" style="margin:0"><b>Your list is empty</b>Open any product and tap Share to send it to a friend.</div>'}`);
+  $('#sheet .pick-list')?.addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-pid]');
+    if (!b || b.disabled) return;
+    b.disabled = true;
+    try { await onPick({ id: b.dataset.pid }, $('#pk-note')?.value || ''); $('#sheet').hidden = true; } catch (err) { toast(err.message); b.disabled = false; }
+  });
+}
+
+// ---------- Admin → Chat reports ----------
+export async function adminReportsPage() {
+  const { app, esc, api, toast, ago, state } = ctx;
+  if (!state.me?.isAdmin) { app.innerHTML = '<div class="empty">Admins only.</div>'; return; }
+  app.innerHTML = '<h1>Chat reports</h1><p class="muted">Loading…</p>';
+  const d = await api('/api/admin/chat-reports');
+  const label = { spam: 'Spam or selling', harassment: 'Harassment', inappropriate: 'Inappropriate', other: 'Something else' };
+  app.innerHTML = `<h1>Chat reports</h1>
+    ${d.reports.length ? `<div class="card list-rows">${d.reports.map((r) => `<div class="r report ${r.status}"><span class="n">
+        <b>${esc(r.reported_name || r.reported)}</b> <span class="small muted">reported by ${esc(r.reporter_name || r.reporter)} · ${ago(r.created_at)}</span>
+        <span class="small">${label[r.reason] || esc(r.reason)}${r.note ? ` — “${esc(r.note)}”` : ''}</span>
+        ${r.message_id ? `<span class="small muted">Message: ${r.message_kind === 'product' ? 'a shared product' : `“${esc(r.message || '(deleted)')}”`}</span>` : ''}</span>
+        ${r.status === 'open' ? `<button class="btn small light" data-done="${esc(r.id)}">Done</button>` : '<span class="small muted">Done</span>'}</div>`).join('')}</div>`
+      : '<div class="empty"><b>No reports</b>Reports from chats show here.</div>'}
+    <p class="small muted">To stop someone using the beta: Admin → Testers → Manage → Remove.</p>`;
+  app.onclick = async (e) => {
+    const b = e.target.closest('[data-done]');
+    if (!b) return;
+    try { await api(`/api/admin/chat-reports/${encodeURIComponent(b.dataset.done)}/done`, { method: 'POST' }); adminReportsPage(); } catch (err) { toast(err.message); }
+  };
 }

@@ -1839,7 +1839,7 @@ views.more = async () => (await prof()).more();
 // Friends and sharing (Me button, top right on every page).
 let socMod;
 async function soc() {
-  if (!socMod) { socMod = await import('/social.js?v=10'); socMod.init({ api, esc, toast, app, state, logout, sheet, RET, money, thumb, heart, ago, tile, markMe }); }
+  if (!socMod) { socMod = await import('/social.js?v=11'); socMod.init({ api, esc, toast, app, state, logout, sheet, RET, money, thumb, heart, ago, tile, markMe, refreshHearts }); }
   return socMod;
 }
 // FW2.2 "Your Brands, Your Deals" (public/brands.js): Home rail, campaign pages, brand alerts, Admin → Brand deals.
@@ -1863,6 +1863,8 @@ views.admincampaign = async (q, id) => (await brd()).campaignEditor(id);
 views.friends = async () => (await soc()).friendsPage();
 views.account = async () => (await soc()).accountPage();
 views.shared = async () => (await soc()).sharedPage();
+views.chats = async () => (await soc()).chatsPage();
+views.adminchat = async () => (await soc()).adminReportsPage();
 views.settings = () => {
   app.innerHTML = `<h1>Settings</h1><div class="card menu">
     <a href="#/alerts"><span class="ic">🔔</span><span>Alerts<span class="sub">Turn special alerts on or off for this device</span></span></a>
@@ -1917,6 +1919,7 @@ views.admin = async () => {
       ${warn.length ? `<div class="notice warn admin-warn"><b>⚠️ Specials not updated at ${warn.length} store${warn.length === 1 ? '' : 's'}</b>
         <ul>${warn.map((w) => `<li><b>${RET[w.retailer] || w.retailer}</b>: ${w.failedAt ? `last run failed ${ago(w.failedAt)}` : 'no failed run, but no update'}${w.lastOk ? ` · last good update ${ago(w.lastOk)}` : ' · never updated'}${w.why ? `<div class="small muted">${esc(w.why)}</div>` : ''}</li>`).join('')}</ul>
         <p class="small">A failed Wednesday or Saturday run is retried at 5pm the same day. To run one now: GitHub → Actions → Pipeline → Run workflow (weekly, or saturday), with the store in “Only this retailer”.</p></div>` : ''}
+      <a class="card row" href="#/adminchat" style="text-decoration:none;margin-bottom:10px"><span>💬 <b>Chat reports</b> <span class="small muted">Messages and people testers reported</span></span><span class="spacer"></span>›</a>
       <a class="card row" href="#/adminbrands" style="text-decoration:none;margin-bottom:10px"><span>🏷️ <b>Brand deals</b> <span class="small muted">Your Brands, Your Deals: brands, campaigns, results</span></span><span class="spacer"></span>›</a>
       <div class="card"><div class="row"><b>Data spend · ${esc(monthName(o.month))}</b><span class="spacer"></span><b class="num">$${o.spendUsd.toFixed(2)} / $${o.budgetUsd}</b></div>
         <div class="meter ${o.level !== 'ok' ? 'hot' : ''}" style="margin-top:8px"><i style="width:${pct}%"></i></div>
@@ -2268,6 +2271,7 @@ async function route() {
     if (name === 'same') return await views.same(q, decodeURIComponent(parts[1] || ''));
     if (name === 'brand' || name === 'admincampaign') return await views[name](q, decodeURIComponent(parts[1] || ''));
     if (name === 'add') return await (await soc()).addPage(decodeURIComponent(parts[1] || ''));
+    if (name === 'chat') return await (await soc()).chatPage(decodeURIComponent(parts[1] || ''));
     return await (views[name] || views.home)(q);
   } catch (e) { if (seq === routeSeq) fail(e); }
 }
