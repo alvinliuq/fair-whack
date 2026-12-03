@@ -7,8 +7,8 @@
 //   - Only the owner sets the group notice (one line, pinned at the top of the chat; empty clears it).
 //   - The owner can hand ownership to another member and then loses the owner's rights. If the owner leaves, the
 //     member who has been in the group longest becomes owner.
-//   - Any member can rename the group (empty name = shown as the members' names) or leave it. The last one out
-//     deletes it.
+//   - Only the owner renames the group (empty name = shown as the members' names). Anyone can leave; the last one
+//     out deletes it.
 //   - Members don't have to be friends with each other: each can send any other member a friend request from the
 //     group (the other person still accepts). Messages from someone you blocked are hidden from you.
 //   - Shared products, reactions (👍 🛒 ✅ with counts), deleting your own message and reporting work as in 1:1 chats.
@@ -238,9 +238,9 @@ export function registerGroupRoutes(d) {
     return json({ ok: true, message: msg });
   });
 
-  /** Rename ({ name }; empty = back to the members' names). Any member can. */
+  /** Rename ({ name }; empty = back to the members' names). Owner only. */
   route('PUT', '/api/groups/:id', async ({ env, user, params, request }) => {
-    const g = await groupMember(env, params.id, user.id);
+    const g = await groupOwner(env, params.id, user.id);
     const name = String((await body(request)).name || '').trim().replace(/\s+/g, ' ').slice(0, NAME_MAX) || null;
     if (name === g.name) return json({ ok: true, name });
     await env.DB.prepare('UPDATE chat_groups SET name = ? WHERE id = ?').bind(name, g.id).run();

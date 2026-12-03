@@ -75,10 +75,11 @@ test('group chat: start, share, unread, rename, add, members befriend each other
   assert.equal(av.messages[1].reactions.counts.want, 2);
   assert.equal((await e.call(`/api/chat-messages/${p.message.id}/react`, { emoji: 'like' })).status, 404);
 
-  // Any member renames; empty name goes back to members' names.
-  await b.call(`/api/groups/${gid}`, { name: '  Weekend   shop ' }, 'PUT');
+  // Only the owner renames; empty name goes back to members' names.
+  assert.equal((await b.call(`/api/groups/${gid}`, { name: 'Mine' }, 'PUT')).status, 403);
+  await a.call(`/api/groups/${gid}`, { name: '  Weekend   shop ' }, 'PUT');
   assert.equal((await c.call(`/api/groups/${gid}`)).group.title, 'Weekend shop');
-  assert.match((await c.call('/api/chats')).chats.find((x) => x.group).last.text, /Ben named the group “Weekend shop”/);
+  assert.match((await c.call('/api/chats')).chats.find((x) => x.group).last.text, /Ann named the group “Weekend shop”/);
 
   // Members add their own friends only.
   assert.equal((await b.call(`/api/groups/${gid}/members`, { ids: [d.id] })).status, 400); // not Ben's friend

@@ -602,7 +602,7 @@ export async function groupPage(gid) {
   const msgs = new Map(d.messages.map((m) => [m.id, m]));
   let lastAt = d.now;
   app.innerHTML = `<div class="chat-head"><span class="avatar grp" aria-hidden="true">👥</span>
-      <button type="button" class="t grp-title" aria-label="Group name, tap to rename"><b id="gtitle"></b><span class="small muted" id="gcount"></span></button>
+      <button type="button" class="t grp-title" aria-label="Group name and members"><b id="gtitle"></b><span class="small muted" id="gcount"></span></button>
       <button class="linkbtn chat-menu" aria-label="Group options">•••</button></div>
     <button type="button" class="grp-notice" id="gnotice" hidden></button>
     <div class="chat-log" id="log" aria-live="polite">${d.more ? '<button class="linkbtn small older" id="older">Show earlier messages</button>' : ''}<div id="msgs"></div></div>
@@ -614,7 +614,7 @@ export async function groupPage(gid) {
   document.body.classList.add('on-chat');
   addEventListener('fw:navigate', () => document.body.classList.remove('on-chat'), { once: true });
   const head = () => {
-    $('#gtitle').textContent = group.title; $('#gcount').textContent = `${group.members.length} people · tap to rename`;
+    $('#gtitle').textContent = group.title; $('#gcount').textContent = `${group.members.length} people${group.isOwner ? ' · tap to rename' : ''}`;
     const n = $('#gnotice');
     n.hidden = !group.notice && !group.isOwner;
     n.classList.toggle('empty', !group.notice);
@@ -684,7 +684,7 @@ export async function groupPage(gid) {
     $('#sheet [data-act=prod]').onclick = () => pickFromList(group, (p, note) => send({ product_id: p.id, text: note }));
     $('#sheet [data-act=add]').onclick = () => addPeopleSheet(group, reload);
   };
-  $('.grp-title').onclick = () => renameSheet(group, reload);
+  $('.grp-title').onclick = () => (group.isOwner ? renameSheet(group, reload) : groupMenu(group, reload));
   $('#gnotice').onclick = () => (group.isOwner ? noticeSheet(group, reload) : ctx.sheet(`<h3>📌 Group notice</h3><p style="white-space:pre-wrap">${esc(group.notice?.text || '')}</p>
     <p class="small muted">${group.notice?.by ? `From ${esc(group.notice.by)} · ` : ''}${group.notice?.at ? when(group.notice.at) : ''}</p>`));
   $('.chat-menu').onclick = () => groupMenu(group, reload);
@@ -803,8 +803,8 @@ function groupMenu(group, after) {
     <div class="card list-rows grp-members">${group.members.map(row).join('')}</div>
     <div class="card menu" style="margin-top:10px">
       ${group.isOwner ? '<button data-act="notice"><span class="ic">📌</span><span>Group notice<span class="sub">Pinned at the top for everyone</span></span></button>' : ''}
-      <button data-act="rename"><span class="ic">✏️</span><span>Rename group<span class="sub">Everyone in the group sees the new name</span></span></button>
-      <button data-act="add"><span class="ic">➕</span><span>Add people<span class="sub">Bring more of your friends in${group.isOwner ? '' : '. Only the owner can remove people'}</span></span></button>
+      ${group.isOwner ? '<button data-act="rename"><span class="ic">✏️</span><span>Rename group<span class="sub">Everyone in the group sees the new name</span></span></button>' : ''}
+      <button data-act="add"><span class="ic">➕</span><span>Add people<span class="sub">Bring more of your friends in${group.isOwner ? '' : '. Only the owner can rename the group or remove people'}</span></span></button>
       <button data-act="leave"><span class="ic">🚪</span><span>Leave group<span class="sub">You stop getting its messages</span></span></button></div>`);
   $('#sheet .grp-members').onclick = (e) => {
     const mg = e.target.closest('[data-manage]');
@@ -815,7 +815,7 @@ function groupMenu(group, after) {
     const p = group.members.find((x) => x.id === b.dataset.befriend);
     befriendMember(group.id, p, () => { groupMenu(group, after); after?.(); });
   };
-  $('#sheet [data-act=rename]').onclick = () => renameSheet(group, after);
+  $('#sheet [data-act=rename]')?.addEventListener('click', () => renameSheet(group, after));
   $('#sheet [data-act=notice]')?.addEventListener('click', () => noticeSheet(group, after));
   $('#sheet [data-act=add]').onclick = () => addPeopleSheet(group, after);
   $('#sheet [data-act=leave]').onclick = async () => {
