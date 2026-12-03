@@ -109,3 +109,47 @@ test('group chat: start, share, unread, rename, add, members befriend each other
   await a.call(`/api/groups/${gid}/leave`, {});
   assert.equal((await a.call('/api/chats')).chats.filter((x) => x.group).length, 0);
 });
+
+test('group owner: notice, remove people, hand over ownership; members can only add', async () => {
+  const { person, befriend } = setup();
+  const a = await person('Ann'), b = await person('Ben'), c = await person('Cat'), d = await person('Dan');
+  await befriend(a, b); await befriend(a, c); await befriend(b, d);
+  const gid = (await a.call('/api/groups', { members: [b.id, c.id] })).id;
+
+  let g = (await b.call(`/api/groups/${gid}`)).group;
+  assert.equal(g.ownerId, a.id);
+  assert.equal(g.isOwner, false);
+  assert.equal(g.members[0].id, a.id); // owner listed first
+  assert.equal(g.members[0].owner, true);
+
+  // Notice: owner only.
+  assert.equal((await b.call(`/api/groups/${gid}/notice`, { text: 'hi' }, 'PUT')).status, 403);
+  await a.call(`/api/groups/${gid}/notice`, { text: '  Coles run on Saturday  ' }, 'PUT');
+  g = (await c.call(`/api/groups/${gid}`)).group;
+  assert.equal(g.notice.text, 'Coles run on Saturday');
+  assert.equal(g.notice.by, 'Ann');
+
+  // Members add (their own friends) but can't remove; the owner can.
+  assert.equal((await b.call(`/api/groups/${gid}/members`, { ids: [d.id] })).added, 1);
+  assert.equal((await b.call(`/api/groups/${gid}/members/${c.id}`, null, 'DELETE')).status, 403);
+  assert.equal((await a.call(`/api/groups/${gid}/members/${a.id}`, null, 'DELETE')).status, 400);
+  assert.equal((await a.call(`/api/groups/${gid}/members/${d.id}`, null, 'DELETE')).ok, true);
+  assert.equal((await d.call(`/api/groups/${gid}`)).status, 404);
+  assert.match((await b.call(`/api/groups/${gid}`)).messages.at(-1).text, /Ann removed Dan/);
+
+  // Hand over: Ann loses the owner's rights, Ben gains them.
+  assert.equal((await b.call(`/api/groups/${gid}/owner`, { user_id: c.id })).status, 403);
+  assert.equal((await a.call(`/api/groups/${gid}/owner`, { user_id: d.id })).status, 404); // not in the group
+  assert.equal((await a.call(`/api/groups/${gid}/owner`, { user_id: b.id })).ok, true);
+  assert.equal((await b.call(`/api/groups/${gid}`)).group.isOwner, true);
+  assert.equal((await a.call(`/api/groups/${gid}/notice`, { text: 'x' }, 'PUT')).status, 403);
+  assert.equal((await a.call(`/api/groups/${gid}/members/${c.id}`, null, 'DELETE')).status, 403);
+  await b.call(`/api/groups/${gid}/notice`, { text: '' }, 'PUT');
+  assert.equal((await a.call(`/api/groups/${gid}`)).group.notice, null);
+
+  // The owner leaving passes it to whoever has been in the group longest.
+  await b.call(`/api/groups/${gid}/leave`, {});
+  const after = await a.call(`/api/groups/${gid}`);
+  assert.equal(after.group.isOwner, true);
+  assert.match(after.messages.at(-1).text, /Ann is now the group owner/);
+});

@@ -536,6 +536,7 @@ export async function chatPage(friendId) {
 // ---------- Group chats (3 Dec) ----------
 // Chats → New group: pick 2+ friends (and a name if you like). Anyone in the group can share products, rename it,
 // add their own friends, and send other members a friend request. Leaving is from the ••• menu.
+// The creator is the owner: sets the group notice (pinned at the top), removes people, and can hand ownership on.
 const groupMemberAction = (p, gid) => ({
   none: `<button type="button" class="btn small" data-befriend="${ctx.esc(p.id)}">Add friend</button>`,
   they_requested: `<button type="button" class="btn small" data-befriend="${ctx.esc(p.id)}">Accept</button>`,
@@ -603,6 +604,7 @@ export async function groupPage(gid) {
   app.innerHTML = `<div class="chat-head"><span class="avatar grp" aria-hidden="true">👥</span>
       <button type="button" class="t grp-title" aria-label="Group name, tap to rename"><b id="gtitle"></b><span class="small muted" id="gcount"></span></button>
       <button class="linkbtn chat-menu" aria-label="Group options">•••</button></div>
+    <button type="button" class="grp-notice" id="gnotice" hidden></button>
     <div class="chat-log" id="log" aria-live="polite">${d.more ? '<button class="linkbtn small older" id="older">Show earlier messages</button>' : ''}<div id="msgs"></div></div>
     <form class="chat-compose" id="compose">
       <button type="button" class="plus" id="pick" aria-label="Share a product or add people">＋</button>
@@ -611,7 +613,14 @@ export async function groupPage(gid) {
     </form>`;
   document.body.classList.add('on-chat');
   addEventListener('fw:navigate', () => document.body.classList.remove('on-chat'), { once: true });
-  const head = () => { $('#gtitle').textContent = group.title; $('#gcount').textContent = `${group.members.length} people · tap to rename`; };
+  const head = () => {
+    $('#gtitle').textContent = group.title; $('#gcount').textContent = `${group.members.length} people · tap to rename`;
+    const n = $('#gnotice');
+    n.hidden = !group.notice && !group.isOwner;
+    n.classList.toggle('empty', !group.notice);
+    n.innerHTML = group.notice ? `<span class="pin" aria-hidden="true">📌</span><span class="txt"><b>Group notice</b> ${esc(group.notice.text)}</span>`
+      : '<span class="pin" aria-hidden="true">📌</span><span class="txt">Add a group notice</span>';
+  };
   head();
   const box = $('#msgs');
   const nearBottom = () => window.innerHeight + window.scrollY >= document.body.scrollHeight - 120;
@@ -637,7 +646,7 @@ export async function groupPage(gid) {
       const r = await api(`/api/groups/${encodeURIComponent(gid)}?after=${encodeURIComponent(lastAt)}&read=1`);
       if (location.hash !== hash) return;
       lastAt = r.now;
-      let changed = r.group.title !== group.title || r.group.members.length !== group.members.length;
+      let changed = r.group.title !== group.title || r.group.members.length !== group.members.length || r.group.ownerId !== group.ownerId;
       group = r.group; head();
       for (const m of r.messages) { if (!msgs.has(m.id)) changed = true; msgs.set(m.id, m); }
       for (const m of msgs.values()) {
@@ -676,6 +685,8 @@ export async function groupPage(gid) {
     $('#sheet [data-act=add]').onclick = () => addPeopleSheet(group, reload);
   };
   $('.grp-title').onclick = () => renameSheet(group, reload);
+  $('#gnotice').onclick = () => (group.isOwner ? noticeSheet(group, reload) : ctx.sheet(`<h3>📌 Group notice</h3><p style="white-space:pre-wrap">${esc(group.notice?.text || '')}</p>
+    <p class="small muted">${group.notice?.by ? `From ${esc(group.notice.by)} · ` : ''}${group.notice?.at ? when(group.notice.at) : ''}</p>`));
   $('.chat-menu').onclick = () => groupMenu(group, reload);
   $('#older')?.addEventListener('click', async (e) => {
     const first = [...msgs.values()].sort((a, b) => a.createdAt.localeCompare(b.createdAt))[0];
@@ -744,24 +755,60 @@ function groupBubble(m, showName) {
 
 /** A member: their name, User ID and a way to become friends. */
 function personSheet(group, p, after) {
-  const { sheet, esc } = ctx;
-  sheet(`<div class="me-head"><span class="avatar big">${esc(initials(p.name))}</span><div><b>${esc(p.name)}</b><div class="small muted">User ID: ${esc(p.handle || '')}</div></div><span class="spacer"></span>${groupMemberAction(p, group.id)}</div>
-    ${p.status === 'none' ? `<p class="small muted">You're both in “${esc(group.title)}”. ${esc(p.name)} still decides whether to accept.</p>` : ''}`);
+  const { sheet, esc, api, toast } = ctx;
+  const manage = group.isOwner && p.status !== 'self';
+  sheet(`<div class="me-head"><span class="avatar big">${esc(initials(p.name))}</span><div><b>${esc(p.name)}</b>${p.owner ? ' <span class="owner-tag">Owner</span>' : ''}<div class="small muted">User ID: ${esc(p.handle || '')}</div></div><span class="spacer"></span>${groupMemberAction(p, group.id)}</div>
+    ${p.status === 'none' ? `<p class="small muted">You're both in “${esc(group.title)}”. ${esc(p.name)} still decides whether to accept.</p>` : ''}
+    ${manage ? `<div class="card menu">
+      <button data-act="owner"><span class="ic">👑</span><span>Make group owner<span class="sub">${esc(p.name)} becomes the owner. You become a normal member</span></span></button>
+      <button data-act="remove"><span class="ic">➖</span><span>Remove from group<span class="sub">${esc(p.name)} stops getting its messages</span></span></button></div>` : ''}`);
   $('#sheet [data-befriend]')?.addEventListener('click', () => befriendMember(group.id, p, () => { personSheet(group, p, after); after?.(); }));
+  if (!manage) return;
+  $('#sheet [data-act=owner]').onclick = async () => {
+    if (!confirm(`Make ${p.name} the group owner? You'll no longer be able to set the notice or remove people.`)) return;
+    try { await api(`/api/groups/${encodeURIComponent(group.id)}/owner`, { method: 'POST', body: { user_id: p.id } }); $('#sheet').hidden = true; toast(`${p.name} is now the group owner`); after?.(); }
+    catch (e) { toast(e.message); }
+  };
+  $('#sheet [data-act=remove]').onclick = async () => {
+    if (!confirm(`Remove ${p.name} from “${group.title}”?`)) return;
+    try { await api(`/api/groups/${encodeURIComponent(group.id)}/members/${encodeURIComponent(p.id)}`, { method: 'DELETE' }); $('#sheet').hidden = true; toast(`${p.name} removed`); after?.(); }
+    catch (e) { toast(e.message); }
+  };
+}
+
+/** Owner: the one-line group notice, pinned at the top of the chat. */
+function noticeSheet(group, after) {
+  const { sheet, esc, api, toast } = ctx;
+  sheet(`<h3>📌 Group notice</h3><form id="nt-f">
+    <textarea name="t" rows="3" maxlength="200" placeholder="e.g. Costco run this Saturday — post what you need" style="width:100%">${esc(group.notice?.text || '')}</textarea>
+    <button class="btn" style="width:100%;margin-top:8px">Post notice</button></form>
+    <p class="small muted">Pinned at the top of the chat and sent to everyone. Only the owner can change it. Leave it empty to remove it.</p>`);
+  const f = $('#nt-f');
+  setTimeout(() => f.t.focus(), 50);
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    try {
+      const r = await api(`/api/groups/${encodeURIComponent(group.id)}/notice`, { method: 'PUT', body: { text: f.t.value } });
+      $('#sheet').hidden = true; toast(r.notice ? 'Notice posted' : 'Notice removed'); after?.();
+    } catch (err) { toast(err.message); }
+  };
 }
 
 /** ••• in a group: members (add each other as friends), rename, add people, leave. */
 function groupMenu(group, after) {
   const { sheet, esc, api, toast } = ctx;
-  const row = (p) => `<div class="r friend"><span class="avatar">${esc(initials(p.name))}</span><span class="n"><b>${esc(p.name)}</b><span class="small muted">User ID: ${esc(p.handle || '')}</span></span>${groupMemberAction(p, group.id)}</div>`;
+  const row = (p) => `<div class="r friend"><span class="avatar">${esc(initials(p.name))}</span><span class="n"><b>${esc(p.name)}${p.owner ? ' <span class="owner-tag">Owner</span>' : ''}</b><span class="small muted">User ID: ${esc(p.handle || '')}</span></span>${groupMemberAction(p, group.id)}${group.isOwner && p.status !== 'self' ? `<button type="button" class="linkbtn small" data-manage="${esc(p.id)}" aria-label="Manage ${esc(p.name)}">•••</button>` : ''}</div>`;
   sheet(`<h3>${esc(group.title)}</h3>
     <h4 class="pick-h">${group.members.length} people</h4>
     <div class="card list-rows grp-members">${group.members.map(row).join('')}</div>
     <div class="card menu" style="margin-top:10px">
+      ${group.isOwner ? '<button data-act="notice"><span class="ic">📌</span><span>Group notice<span class="sub">Pinned at the top for everyone</span></span></button>' : ''}
       <button data-act="rename"><span class="ic">✏️</span><span>Rename group<span class="sub">Everyone in the group sees the new name</span></span></button>
-      <button data-act="add"><span class="ic">➕</span><span>Add people<span class="sub">Bring more of your friends in</span></span></button>
+      <button data-act="add"><span class="ic">➕</span><span>Add people<span class="sub">Bring more of your friends in${group.isOwner ? '' : '. Only the owner can remove people'}</span></span></button>
       <button data-act="leave"><span class="ic">🚪</span><span>Leave group<span class="sub">You stop getting its messages</span></span></button></div>`);
   $('#sheet .grp-members').onclick = (e) => {
+    const mg = e.target.closest('[data-manage]');
+    if (mg) { personSheet(group, group.members.find((x) => x.id === mg.dataset.manage), after); return; }
     const b = e.target.closest('[data-befriend]');
     if (!b || b.disabled) return;
     b.disabled = true;
@@ -769,9 +816,11 @@ function groupMenu(group, after) {
     befriendMember(group.id, p, () => { groupMenu(group, after); after?.(); });
   };
   $('#sheet [data-act=rename]').onclick = () => renameSheet(group, after);
+  $('#sheet [data-act=notice]')?.addEventListener('click', () => noticeSheet(group, after));
   $('#sheet [data-act=add]').onclick = () => addPeopleSheet(group, after);
   $('#sheet [data-act=leave]').onclick = async () => {
-    if (!confirm(`Leave “${group.title}”? You can be added back by a member.`)) return;
+    const heir = group.isOwner && group.members.find((m) => m.status !== 'self');
+    if (!confirm(`Leave “${group.title}”? You can be added back by a member.${heir ? ' Ownership passes to the person who has been in the group longest — or make someone owner first.' : ''}`)) return;
     try { await api(`/api/groups/${encodeURIComponent(group.id)}/leave`, { method: 'POST' }); invalidate(); $('#sheet').hidden = true; toast('You left the group'); window.fwGo('#/chats', { replace: true }); }
     catch (e) { toast(e.message); }
   };

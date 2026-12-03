@@ -2,7 +2,11 @@
 // Registered from shared/api.js after registerChatRoutes (uses its helpers on `d`).
 //
 // Rules:
-//   - Anyone starts a group with at least 2 of their friends (3+ people). Members can add more of THEIR friends.
+//   - Anyone starts a group with at least 2 of their friends (3+ people) and becomes its owner.
+//   - Every member can add more of THEIR friends; only the owner can remove people.
+//   - Only the owner sets the group notice (one line, pinned at the top of the chat; empty clears it).
+//   - The owner can hand ownership to another member and then loses the owner's rights. If the owner leaves, the
+//     member who has been in the group longest becomes owner.
 //   - Any member can rename the group (empty name = shown as the members' names) or leave it. The last one out
 //     deletes it.
 //   - Members don't have to be friends with each other: each can send any other member a friend request from the
@@ -12,6 +16,7 @@
 const PAGE = 50;
 const TEXT_MAX = 500;
 const NAME_MAX = 40;
+const NOTICE_MAX = 200;
 const MAX_MEMBERS = 50;
 
 export function registerGroupRoutes(d) {
@@ -26,6 +31,11 @@ export function registerGroupRoutes(d) {
     return g;
   }
   d.groupMember = groupMember;
+  async function groupOwner(env, groupId, me) {
+    const g = await groupMember(env, groupId, me);
+    if (g.owner_id !== me) throw new HttpError(403, 'Only the group owner can do this');
+    return g;
+  }
 
   async function members(env, groupId) {
     return (await env.DB.prepare(`SELECT u.id, u.name, u.handle, m.joined_at, m.added_by FROM chat_group_members m JOIN users u ON u.id = m.user_id
@@ -152,7 +162,7 @@ export function registerGroupRoutes(d) {
     const name = String(b.name || '').trim().replace(/\s+/g, ' ').slice(0, NAME_MAX) || null;
     const id = uid(), at = nowIso();
     await env.DB.batch([
-      env.DB.prepare('INSERT INTO chat_groups (id, name, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?)').bind(id, name, me.id, at, at),
+      env.DB.prepare('INSERT INTO chat_groups (id, name, created_by, owner_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').bind(id, name, me.id, me.id, at, at),
       env.DB.prepare('INSERT INTO chat_group_members (group_id, user_id, added_by, joined_at) VALUES (?, ?, ?, ?)').bind(id, me.id, me.id, at),
       ...friends.map((f) => env.DB.prepare('INSERT INTO chat_group_members (group_id, user_id, added_by, joined_at) VALUES (?, ?, ?, ?)').bind(id, f.id, me.id, at)),
     ]);
@@ -195,8 +205,10 @@ export function registerGroupRoutes(d) {
       await env.DB.prepare(`INSERT INTO chat_reads (user_id, pair, read_at) VALUES (?, ?, ?) ON CONFLICT(user_id, pair) DO UPDATE SET read_at = excluded.read_at`).bind(me, pair, nowIso()).run();
     }
     return json({
-      group: { id: g.id, name: g.name, title: titleOf(g, list, me), createdBy: g.created_by,
-        members: list.map((u) => ({ id: u.id, name: u.name, handle: u.handle, status: st.get(u.id) })) },
+      group: { id: g.id, name: g.name, title: titleOf(g, list, me), ownerId: g.owner_id, isOwner: g.owner_id === me,
+        notice: g.notice ? { text: g.notice, by: list.find((u) => u.id === g.notice_by)?.name || null, at: g.notice_at } : null,
+        members: list.map((u) => ({ id: u.id, name: u.name, handle: u.handle, status: st.get(u.id), owner: u.id === g.owner_id }))
+          .sort((a, b) => (b.owner ? 1 : 0) - (a.owner ? 1 : 0)) },
       messages, more, reactions, now: nowIso(),
     });
   });
@@ -258,9 +270,54 @@ export function registerGroupRoutes(d) {
       env.DB.prepare('DELETE FROM chat_group_members WHERE group_id = ? AND user_id = ?').bind(g.id, user.id),
       env.DB.prepare('DELETE FROM chat_reads WHERE user_id = ? AND pair = ?').bind(user.id, gpair(g.id)),
     ]);
-    const left = await env.DB.prepare('SELECT COUNT(*) AS n FROM chat_group_members WHERE group_id = ?').bind(g.id).first();
-    if (!left.n) await deleteGroup(env, g.id);
-    else await addEvent(env, g.id, user.id, `${user.name} left the group`);
+    const next = await env.DB.prepare('SELECT u.id, u.name FROM chat_group_members m JOIN users u ON u.id = m.user_id WHERE m.group_id = ? ORDER BY m.joined_at, u.name LIMIT 1').bind(g.id).first();
+    if (!next) await deleteGroup(env, g.id);
+    else {
+      await addEvent(env, g.id, user.id, `${user.name} left the group`);
+      if (g.owner_id === user.id) {
+        await env.DB.prepare('UPDATE chat_groups SET owner_id = ? WHERE id = ?').bind(next.id, g.id).run();
+        await addEvent(env, g.id, next.id, `${next.name} is now the group owner`);
+      }
+    }
+    return json({ ok: true });
+  });
+
+  /** Owner: set the group notice ({ text }; empty clears it). Everyone is told. */
+  route('PUT', '/api/groups/:id/notice', async ({ env, user, params, request }) => {
+    const g = await groupOwner(env, params.id, user.id);
+    const text = String((await body(request)).text || '').trim().replace(/\s+/g, ' ').slice(0, NOTICE_MAX) || null;
+    if (text === g.notice) return json({ ok: true, notice: text });
+    const at = nowIso();
+    await env.DB.prepare('UPDATE chat_groups SET notice = ?, notice_by = ?, notice_at = ? WHERE id = ?').bind(text, text ? user.id : null, text ? at : null, g.id).run();
+    await addEvent(env, g.id, user.id, text ? `${user.name} updated the group notice: “${text}”` : `${user.name} removed the group notice`);
+    if (text) await pushGroup(env, g.id, user.id, `Group notice · ${g.name || 'your group'}`, text);
+    return json({ ok: true, notice: text });
+  });
+
+  /** Owner: remove someone from the group (not themselves: they leave instead). */
+  route('DELETE', '/api/groups/:id/members/:uid', async ({ env, user, params }) => {
+    const g = await groupOwner(env, params.id, user.id);
+    if (params.uid === user.id) throw new HttpError(400, 'To go, leave the group instead');
+    const u = await env.DB.prepare('SELECT u.id, u.name FROM chat_group_members m JOIN users u ON u.id = m.user_id WHERE m.group_id = ? AND m.user_id = ?').bind(g.id, params.uid).first();
+    if (!u) throw new HttpError(404, 'This person is not in the group');
+    await env.DB.batch([
+      env.DB.prepare('DELETE FROM chat_group_members WHERE group_id = ? AND user_id = ?').bind(g.id, u.id),
+      env.DB.prepare('DELETE FROM chat_reads WHERE user_id = ? AND pair = ?').bind(u.id, gpair(g.id)),
+    ]);
+    await addEvent(env, g.id, user.id, `${user.name} removed ${u.name}`);
+    return json({ ok: true });
+  });
+
+  /** Owner: hand ownership to another member ({ user_id }). The old owner becomes a normal member. */
+  route('POST', '/api/groups/:id/owner', async ({ env, user, params, request }) => {
+    const g = await groupOwner(env, params.id, user.id);
+    const to = String((await body(request)).user_id || '');
+    if (to === user.id) throw new HttpError(400, 'You are already the owner');
+    const u = await env.DB.prepare('SELECT u.id, u.name FROM chat_group_members m JOIN users u ON u.id = m.user_id WHERE m.group_id = ? AND m.user_id = ?').bind(g.id, to).first();
+    if (!u) throw new HttpError(404, 'This person is not in the group');
+    await env.DB.prepare('UPDATE chat_groups SET owner_id = ? WHERE id = ?').bind(u.id, g.id).run();
+    await addEvent(env, g.id, user.id, `${user.name} made ${u.name} the group owner`);
+    await notify(env, u.id, { kind: 'chat', title: `You're now the owner of ${g.name || 'a group'}`, body: `${user.name} handed the group to you`, url: `/#/group/${encodeURIComponent(g.id)}` });
     return json({ ok: true });
   });
 
