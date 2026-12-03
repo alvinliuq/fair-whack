@@ -538,11 +538,11 @@ const ICON = {
  * bar sits above it and the actions below. Tap outside to close. onPick(action) or onPick(null, emoji).
  */
 function popMenu(el, mine, withEmoji, myEmoji, items, onPick) {
-  document.getElementById('lp')?.remove();
+  document.getElementById('lpop')?.remove();
   const r = el.getBoundingClientRect();
   const ov = document.createElement('div');
-  ov.id = 'lp';
-  ov.className = `lp ${mine ? 'mine' : 'theirs'}`;
+  ov.id = 'lpop';
+  ov.className = `lpop ${mine ? 'mine' : 'theirs'}`; // (not .lp: that is the "Lowest" price tag)
   // The copy keeps its look: it sits in a .msg.me / .msg.them like the original.
   const clone = document.createElement('div');
   clone.className = `msg ${mine ? 'me' : 'them'} lp-msg`;
