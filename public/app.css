@@ -1514,3 +1514,44 @@ body.on-chat { padding-bottom: calc(80px + var(--safe-b)); }
 body.on-chat #g-top { position: sticky; top: calc(var(--tb-h, 64px) + var(--ch-h, 58px)); z-index: 14; background: var(--paper); margin: 0 -14px; padding: 0 14px; }
 body.on-chat #g-top:empty { display: none; }
 body.on-chat #g-top .grp-notice, body.on-chat #g-top .g-approve { margin: 4px 0 6px; }
+
+/* No text selection on buttons, menus, tabs, cards and chat bubbles (a long press must not select words). */
+button, a, label, summary, nav, .tabs, .topbar, .menu, .btn, .pill, .chip, .toggle, .tile, .r, .swipe, .bubble, .msg, .chat-note,
+.chat-head, .rx-chips, .react, .react-row, .lp, .sec-head, .info-head, .pymk-card, .day, .unread-line {
+  -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+input, textarea, [contenteditable="true"] { -webkit-user-select: text; user-select: text; -webkit-touch-callout: default; }
+* { -webkit-tap-highlight-color: transparent; }
+
+/* Long-press on a message: WhatsApp-style overlay. */
+.lp { position: fixed; inset: 0; z-index: 200; background: rgba(40, 28, 80, .18); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); opacity: 0; transition: opacity .15s; }
+.lp.in { opacity: 1; }
+.lp > * { position: fixed; transform: scale(.92); transform-origin: top; transition: transform .16s ease-out; }
+.lp.mine > * { transform-origin: top right; } .lp.theirs > * { transform-origin: top left; }
+.lp.in > * { transform: scale(1); }
+.lp .lp-msg { margin: 0; overflow: hidden; border-radius: 18px; pointer-events: none; }
+.lp .lp-msg .bubble { box-shadow: 0 4px 18px rgba(40, 20, 90, .18); }
+.lp-emoji { display: flex; gap: 2px; background: rgba(255, 255, 255, .97); border-radius: 999px; padding: 6px 8px; box-shadow: 0 4px 18px rgba(40, 20, 90, .18); }
+.lp-emoji button { border: 0; background: none; font-size: 28px; width: 44px; height: 44px; border-radius: 50%; cursor: pointer; padding: 0; line-height: 1; }
+.lp-emoji button.on { background: var(--lilac-soft); }
+.lp-menu { width: 230px; background: rgba(255, 255, 255, .97); border-radius: 16px; padding: 6px 0; box-shadow: 0 6px 24px rgba(40, 20, 90, .2); }
+.lp-menu button { display: flex; align-items: center; gap: 14px; width: 100%; border: 0; background: none; padding: 11px 18px; font: inherit; font-size: 16px; color: var(--ink); text-align: left; cursor: pointer; }
+.lp-menu button:active { background: var(--mist); }
+.lp-menu button svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+.lp-menu button.danger { color: #D1242F; }
+.lp-menu hr { border: 0; border-top: 1px solid var(--line); margin: 4px 14px; }
+
+/* Others' deals: forward button beside the card. */
+.bwrap { display: flex; align-items: center; gap: 8px; width: 100%; }
+.msg.them .bwrap .bubble.prod { flex: none; }
+.fwd-quick { flex: none; width: 36px; height: 36px; border-radius: 50%; border: 0; background: rgba(91, 43, 224, .1); color: var(--grape); display: grid; place-items: center; cursor: pointer; }
+.fwd-quick svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+
+/* Chat info → Shared deals as a list. */
+.deals-list { padding: 0 12px; }
+.deals-list .r.deal { color: inherit; text-decoration: none; gap: 10px; }
+.deals-list .r.deal .thumb { width: 56px; height: 56px; flex: none; }
+.deals-list .r.deal .n { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.deals-list .r.deal .n b:first-child { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 14px; }
+.list-rows.deals-list .swipe > .r.deal { position: relative; z-index: 1; border-top: 0; background: #fff; touch-action: pan-y; }
+.lp .lp-msg { font-weight: 400; font-size: 15px; line-height: 1.38; }
+.lp .lp-msg .bubble { margin: 0; }

@@ -174,3 +174,25 @@ test('group invitations: owner approval and "ask me first"', async () => {
   await d.call(`/api/groups/${gid}/leave`, {});
   assert.equal((await b.call(`/api/groups/${gid}/members`, { ids: [d.id] })).added, 1);
 });
+
+test('group owner removes a shared deal: gone for everyone, quotes say so', async () => {
+  const { person, befriend } = setup();
+  const a = await person('Ann'), b = await person('Ben'), c = await person('Cat');
+  await befriend(a, b); await befriend(a, c);
+  const gid = (await a.call('/api/groups', { members: [b.id, c.id] })).id;
+  const key = k(`g:${gid}`);
+  const since = (await b.call(`/api/conv/${key}`)).now;
+  await wait();
+  const p = (await b.call(`/api/conv/${key}`, { product_id: 'jbhifi:1', text: 'look' })).message;
+  await c.call(`/api/conv/${key}`, { text: 'nice', quote_id: p.id });
+  assert.equal((await a.call(`/api/conv/${key}/products`)).items.length, 1);
+  assert.equal((await b.call(`/api/groups/${gid}/deals/${k('jbhifi:1')}`, null, 'DELETE')).status, 403);
+  assert.equal((await a.call(`/api/groups/${gid}/deals/${k('jbhifi:1')}`, null, 'DELETE')).removed, 1);
+  const g = await c.call(`/api/conv/${key}`);
+  assert.ok(!g.messages.some((m) => m.id === p.id));
+  assert.equal(g.messages.find((m) => m.text === 'nice').quote.text, 'This deal was removed by the group owner');
+  assert.equal((await c.call(`/api/conv/${key}/products`)).items.length, 0);
+  // A chat that was open sees it go on the next poll.
+  const poll = await b.call(`/api/conv/${key}?after=${k(since)}`);
+  assert.ok(!poll.messages.some((m) => m.id === p.id));
+});

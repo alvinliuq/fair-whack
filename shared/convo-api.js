@@ -86,7 +86,7 @@ export function registerConvoRoutes(d) {
       d.chatProducts(env, rows.filter((r) => !r.deleted_at).map((r) => r.product_id)),
       d.chatReactions(env, ids),
       d.chatContacts(env, me, rows.filter((r) => !r.deleted_at).map((r) => r.contact_id)),
-      quoteIds.length ? all(env, `SELECT m.id, m.from_user, m.kind, m.body, m.deleted_at, p.name AS pname, u.name AS fname FROM chat_messages m
+      quoteIds.length ? all(env, `SELECT m.id, m.from_user, m.kind, m.body, m.deleted_at, m.removed_by, p.name AS pname, u.name AS fname FROM chat_messages m
           LEFT JOIN retailer_product p ON p.id = m.product_id LEFT JOIN users u ON u.id = m.from_user WHERE m.id IN (${qs(quoteIds.length)})`, ...quoteIds) : [],
     ]);
     const q = new Map(quotes.map((x) => [x.id, x]));
@@ -98,10 +98,10 @@ export function registerConvoRoutes(d) {
       return {
         id: r.id, kind: r.kind, mine: r.from_user === me, from: { id: r.from_user, name: names.get(r.from_user) || 'Someone' },
         text: r.deleted_at ? null : r.body, deleted: !!r.deleted_at, createdAt: r.created_at, editedAt: r.edited_at || null,
-        forwarded: !!r.forwarded, replyTo: r.reply_to || null,
+        forwarded: !!r.forwarded, replyTo: r.reply_to || null, removed: !!r.removed_by,
         mentions: r.mentions ? JSON.parse(r.mentions) : [],
         quote: qt ? { id: qt.id, mine: qt.from_user === me, from: qt.from_user === me ? 'You' : qt.fname || 'Someone', kind: qt.kind,
-          text: qt.deleted_at ? 'Message deleted' : qt.kind === 'product' ? `🛒 ${qt.pname || 'A product'}` : qt.kind === 'contact' ? '🤝 A friend’s card' : (qt.body || '').slice(0, 140) } : null,
+          text: qt.removed_by ? 'This deal was removed by the group owner' : qt.deleted_at ? 'Message deleted' : qt.kind === 'product' ? `🛒 ${qt.pname || 'A product'}` : qt.kind === 'contact' ? '🤝 A friend’s card' : (qt.body || '').slice(0, 140) } : null,
         ...(r.contact_id && !r.deleted_at && people.has(r.contact_id) ? { contact: people.get(r.contact_id) } : {}),
         ...(r.product_id && !r.deleted_at ? prods.get(r.product_id) || {} : {}),
         reactions: { mine: rs.find((x) => x.user_id === me)?.emoji || null, counts, by: rs.map((x) => ({ name: x.user_id === me ? 'You' : names.get(x.user_id) || 'Someone', emoji: x.emoji })) },
@@ -155,6 +155,7 @@ export function registerConvoRoutes(d) {
     const prefs = (pair) => ({ pinned: !!rd.get(pair)?.pinned_at, pinnedAt: rd.get(pair)?.pinned_at || null, muted: !!(rd.get(pair)?.muted_until && rd.get(pair).muted_until > now) });
     const preview = (m, mine) => {
       if (hidden.has(m.id)) return 'Message deleted for you';
+      if (m.removed_by) return 'A deal was removed by the group owner';
       if (m.deleted_at) return 'Message deleted';
       const who = m.from_user === me ? 'You' : (m.fname || 'Someone').split(' ')[0];
       if (m.kind === 'event') return m.body;
@@ -223,7 +224,8 @@ export function registerConvoRoutes(d) {
     const hidden = new Set(hiddenRows.map((h) => h.message_id));
     const blockedIds = new Set(blocked.map((r) => (r.a === me ? r.b : r.a)));
     const keep = (r) => !hidden.has(r.id) && !blockedIds.has(r.from_user);
-    rows = rows.filter(keep);
+    // Deals the group owner removed are gone from the chat (the poll's updates still say so, to take them off screen).
+    rows = rows.filter((r) => keep(r) && !r.removed_by);
     const names = await namesFor(env, c, [...rows, ...changed], me, user.name);
     const [messages, updates] = await Promise.all([out(env, me, rows, names), out(env, me, changed.filter(keep), names)]);
     let reactions;

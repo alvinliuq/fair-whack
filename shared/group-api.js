@@ -357,6 +357,23 @@ export function registerGroupRoutes(d) {
     return json({ ok: true });
   });
 
+  /**
+   * Owner: remove a shared deal (Chat info → Shared deals → swipe left). Every message sharing that product in the
+   * group leaves the chat for everyone (and the "added it to their list" notes about it); replies quoting it show
+   * "This deal was removed by the group owner".
+   */
+  route('DELETE', '/api/groups/:id/deals/:pid', async ({ env, user, params }) => {
+    const g = await groupOwner(env, params.id, user.id);
+    const ids = (await env.DB.prepare("SELECT id FROM chat_messages WHERE pair = ? AND kind = 'product' AND product_id = ? AND removed_by IS NULL").bind(gpair(g.id), params.pid).all()).results.map((r) => r.id);
+    if (!ids.length) throw new HttpError(404, 'This deal is no longer in the group');
+    const q = ids.map(() => '?').join(','), at = nowIso();
+    await env.DB.batch([
+      env.DB.prepare(`UPDATE chat_messages SET deleted_at = COALESCE(deleted_at, ?), removed_by = ? WHERE pair = ? AND (id IN (${q}) OR (kind = 'added' AND reply_to IN (${q})))`).bind(at, user.id, gpair(g.id), ...ids, ...ids),
+      env.DB.prepare(`DELETE FROM chat_reactions WHERE message_id IN (${q})`).bind(...ids),
+    ]);
+    return json({ ok: true, removed: ids.length });
+  });
+
   /** Owner: group settings ({ approveInvites }). */
   route('PUT', '/api/groups/:id/settings', async ({ env, user, params, request }) => {
     const g = await groupOwner(env, params.id, user.id);

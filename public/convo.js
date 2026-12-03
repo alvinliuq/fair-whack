@@ -331,7 +331,11 @@ export async function convoPage(key) {
       lastAt = r.now;
       const fresh = r.messages.filter((m) => !msgs.has(m.id));
       for (const m of r.messages) { msgs.set(m.id, m); changed = true; }
-      for (const m of r.updates || []) { if (msgs.has(m.id)) { msgs.set(m.id, { ...msgs.get(m.id), ...m }); changed = true; } }
+      for (const m of r.updates || []) {
+        if (!msgs.has(m.id)) continue;
+        if (m.removed) msgs.delete(m.id); else msgs.set(m.id, { ...msgs.get(m.id), ...m });
+        changed = true;
+      }
       for (const m of msgs.values()) {
         if (Date.parse(m.createdAt) < Date.now() - 14 * 86400e3 || m.kind === 'event') continue;
         const rx = r.reactions?.[m.id] || { mine: null, counts: {}, by: [] };
@@ -434,6 +438,8 @@ export async function convoPage(key) {
   log.addEventListener('click', async (e) => {
     const rb = e.target.closest('[data-react]');
     if (rb) { e.preventDefault(); const m = msgs.get(rb.dataset.msg); react(m, m.reactions?.mine === rb.dataset.react ? null : rb.dataset.react); return; }
+    const fq = e.target.closest('[data-fwd]');
+    if (fq) { e.preventDefault(); const m = msgs.get(fq.dataset.fwd); if (m) forwardSheet(m, key); return; }
     const chip = e.target.closest('[data-who]');
     if (chip) { e.preventDefault(); whoReacted(msgs.get(chip.dataset.who)); return; }
     const q = e.target.closest('[data-quote]');
@@ -463,46 +469,108 @@ export async function convoPage(key) {
       rx.mine = emoji; m.reactions = rx; draw(true);
     } catch (err) { toast(err.message); }
   };
-  longPress(log, '.bubble[data-msg]', (el) => msgMenu(msgs.get(el.dataset.msg)));
+  longPress(log, '.bubble[data-msg]', (el) => msgMenu(msgs.get(el.dataset.msg), el));
   swipeReply(log, (id) => { const m = msgs.get(id); if (m && !m.deleted) reply(m); });
 
-  const msgMenu = (m) => {
+  /** Long-press a message: WhatsApp-style — the message lifts over a blurred chat, emoji above, actions below. */
+  const msgMenu = (m, el) => {
     if (!m || m.kind === 'event' || m.kind === 'added') return;
-    if (m.deleted) {
-      ctx.sheet('<div class="card menu"><button data-act="hide"><span class="ic">🗑️</span><span>Delete for me</span></button></div>');
-      $('#sheet [data-act=hide]').onclick = () => hide(m);
-      return;
-    }
-    const canEdit = m.mine && m.kind === 'text' && Date.now() - Date.parse(m.createdAt) < EDIT_MS;
-    const copyable = m.text || (m.kind === 'product' && m.product?.name);
-    ctx.sheet(`<div class="react-row">${QUICK.map((e) => `<button type="button" class="${m.reactions?.mine === e ? 'on' : ''}" data-e="${e}" aria-label="React ${e}">${e}</button>`).join('')}</div>
-      <div class="card menu msg-menu">
-        <button data-act="reply"><span class="ic">↩️</span><span>Reply</span></button>
-        ${copyable ? '<button data-act="copy"><span class="ic">📋</span><span>Copy</span></button>' : ''}
-        <button data-act="fwd"><span class="ic">↪️</span><span>Forward</span></button>
-        ${canEdit ? '<button data-act="edit"><span class="ic">✏️</span><span>Edit<span class="sub">For 15 minutes after sending</span></span></button>' : ''}
-        ${m.mine ? '<button data-act="info"><span class="ic">ℹ️</span><span>Info<span class="sub">Delivered and read</span></span></button>' : ''}
-        <button data-act="hide"><span class="ic">🙈</span><span>Delete for me</span></button>
-        ${m.mine ? '<button data-act="del" class="danger"><span class="ic">🗑️</span><span>Delete for everyone</span></button>' : '<button data-act="report"><span class="ic">🚩</span><span>Report</span></button>'}
-      </div>`);
-    document.querySelectorAll('#sheet [data-e]').forEach((b) => (b.onclick = () => { $('#sheet').hidden = true; react(m, m.reactions?.mine === b.dataset.e ? null : b.dataset.e); }));
-    const on = (a, f) => $(`#sheet [data-act=${a}]`)?.addEventListener('click', () => { $('#sheet').hidden = true; f(); });
-    on('reply', () => reply(m));
-    on('copy', async () => { try { await navigator.clipboard.writeText(m.text || m.product?.name || ''); toast('Copied'); } catch { toast("Couldn't copy"); } });
-    on('fwd', () => forwardSheet(m, key));
-    on('edit', () => { editing = m; quote = null; ta.value = m.text || ''; grow(); showCtx(); ta.focus(); });
-    on('info', () => infoSheet(m, readers, isGroup));
-    on('hide', () => hide(m));
-    on('del', async () => {
-      if (!confirm('Delete this message for everyone?')) return;
-      try { await api(`/api/chat-messages/${enc(m.id)}`, { method: 'DELETE' }); m.deleted = true; m.text = null; draw(true); } catch (e) { toast(e.message); }
+    const canEdit = !m.deleted && m.mine && m.kind === 'text' && Date.now() - Date.parse(m.createdAt) < EDIT_MS;
+    const copyable = !m.deleted && (m.text || (m.kind === 'product' && m.product?.name));
+    const items = m.deleted ? [['hide', 'trash', 'Delete for me', true]] : [
+      ['reply', 'reply', 'Reply'],
+      ['fwd', 'forward', 'Forward'],
+      ...(copyable ? [['copy', 'copy', 'Copy']] : []),
+      ...(canEdit ? [['edit', 'edit', 'Edit']] : []),
+      ...(m.mine ? [['info', 'info', 'Info']] : []),
+      ...(!m.mine ? [['report', 'flag', 'Report']] : []),
+      ['delete', 'trash', 'Delete', true],
+    ];
+    popMenu(el, m.mine, !m.deleted, m.reactions?.mine || null, items, (act, emoji) => {
+      if (emoji !== undefined) { react(m, m.reactions?.mine === emoji ? null : emoji); return; }
+      if (act === 'reply') reply(m);
+      else if (act === 'fwd') forwardSheet(m, key);
+      else if (act === 'copy') navigator.clipboard.writeText(m.text || m.product?.name || '').then(() => toast('Copied'), () => toast("Couldn't copy"));
+      else if (act === 'edit') { editing = m; quote = null; ta.value = m.text || ''; grow(); showCtx(); ta.focus(); }
+      else if (act === 'info') infoSheet(m, readers, isGroup);
+      else if (act === 'report') ctx.soc.reportSheet({ id: m.from.id, name: m.from.name }, m.id);
+      else if (act === 'hide') hide(m);
+      else if (act === 'delete') {
+        if (!m.mine) { hide(m); return; }
+        ctx.sheet(`<div class="card menu">
+          <button data-act="all" class="danger"><span class="ic">🗑️</span><span>Delete for everyone<span class="sub">Everyone sees “This message was deleted”</span></span></button>
+          <button data-act="me"><span class="ic">🙈</span><span>Delete for me<span class="sub">Only you stop seeing it</span></span></button></div>`);
+        $('#sheet [data-act=me]').onclick = () => hide(m);
+        $('#sheet [data-act=all]').onclick = async () => {
+          $('#sheet').hidden = true;
+          try { await api(`/api/chat-messages/${enc(m.id)}`, { method: 'DELETE' }); m.deleted = true; m.text = null; draw(true); } catch (e) { toast(e.message); }
+        };
+      }
     });
-    on('report', () => ctx.soc.reportSheet({ id: m.from.id, name: m.from.name }, m.id));
   };
   const hide = async (m) => {
     $('#sheet').hidden = true;
     try { await api(`/api/chat-messages/${enc(m.id)}?for=me`, { method: 'DELETE' }); msgs.delete(m.id); draw(true); toast('Deleted for you'); } catch (e) { toast(e.message); }
   };
+}
+
+const svg = (d) => `<svg viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
+const ICON = {
+  reply: svg('<path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 6 6v4"/>'),
+  forward: svg('<path d="M15 14l5-5-5-5"/><path d="M20 9H10a6 6 0 0 0-6 6v4"/>'),
+  copy: svg('<rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h2"/>'),
+  edit: svg('<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/>'),
+  info: svg('<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/>'),
+  flag: svg('<path d="M5 21V4"/><path d="M5 4h11l-2 4 2 4H5"/>'),
+  trash: svg('<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/>'),
+};
+
+/**
+ * WhatsApp-style long-press: the chat blurs, the pressed message stays where it was (moved up if needed), the emoji
+ * bar sits above it and the actions below. Tap outside to close. onPick(action) or onPick(null, emoji).
+ */
+function popMenu(el, mine, withEmoji, myEmoji, items, onPick) {
+  document.getElementById('lp')?.remove();
+  const r = el.getBoundingClientRect();
+  const ov = document.createElement('div');
+  ov.id = 'lp';
+  ov.className = `lp ${mine ? 'mine' : 'theirs'}`;
+  // The copy keeps its look: it sits in a .msg.me / .msg.them like the original.
+  const clone = document.createElement('div');
+  clone.className = `msg ${mine ? 'me' : 'them'} lp-msg`;
+  const copy = el.cloneNode(true);
+  copy.removeAttribute('data-msg');
+  copy.style.maxWidth = 'none';
+  copy.style.width = '100%';
+  clone.appendChild(copy);
+  ov.innerHTML = `${!withEmoji ? '' : `<div class="lp-emoji">${QUICK.map((e) => `<button type="button" data-e="${e}" class="${myEmoji === e ? 'on' : ''}" aria-label="React ${e}">${e}</button>`).join('')}</div>`}
+    <div class="lp-menu" role="menu">${items.map(([act, ic, label, danger]) => `${danger ? '<hr>' : ''}<button type="button" role="menuitem" data-act="${act}" class="${danger ? 'danger' : ''}">${ICON[ic]}<span>${label}</span></button>`).join('')}</div>`;
+  ov.insertBefore(clone, ov.querySelector('.lp-menu'));
+  document.body.appendChild(ov);
+  // Layout: emoji bar, the message (at most 40% of the screen), the menu; keep it all on screen.
+  const emoji = ov.querySelector('.lp-emoji'), menu = ov.querySelector('.lp-menu');
+  const maxMsg = Math.round(innerHeight * 0.4);
+  const msgH = Math.min(r.height, maxMsg);
+  clone.style.width = `${r.width}px`;
+  if (r.height > maxMsg) clone.style.height = `${msgH}px`; // a very long message shows its top part
+  const eh = emoji ? emoji.offsetHeight + 10 : 0, mh = menu.offsetHeight + 10;
+  const topSafe = 54, bottomSafe = 24;
+  let top = r.top - eh;
+  top = Math.max(topSafe, Math.min(top, innerHeight - bottomSafe - eh - msgH - mh));
+  const side = mine ? { right: `${Math.max(10, innerWidth - r.right)}px` } : { left: `${Math.max(10, r.left)}px` };
+  const place = (node, t) => { Object.assign(node.style, { top: `${t}px`, ...side }); };
+  if (emoji) place(emoji, top);
+  place(clone, top + eh);
+  place(menu, top + eh + msgH + 10);
+  requestAnimationFrame(() => ov.classList.add('in'));
+  const close = () => { ov.classList.remove('in'); setTimeout(() => ov.remove(), 150); removeEventListener('fw:navigate', close); };
+  addEventListener('fw:navigate', close);
+  ov.addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (b?.dataset.e) { close(); onPick(null, b.dataset.e); return; }
+    if (b?.dataset.act) { close(); onPick(b.dataset.act); return; }
+    if (!e.target.closest('.lp-menu, .lp-emoji')) close();
+  });
 }
 
 function flash(id) {
@@ -592,7 +660,10 @@ function renderMsg(m, { isGroup, showName, ticks, conv }) {
       ? (REACT.some(([k]) => pc[k]) ? `<div class="their-react">${REACT.filter(([k]) => pc[k]).map(([k, e, label]) => `${e} ${isGroup ? pc[k] + ' ' : ''}${label.toLowerCase()}`).join(' · ')}</div>` : '')
       : `<div class="reacts">${REACT.map(([k, e, label]) => `<button type="button" class="react ${rx.mine === k ? 'on' : ''}" data-react="${k}" data-msg="${E(m.id)}" aria-pressed="${rx.mine === k}">${e} ${label}${isGroup && pc[k] ? ` · ${pc[k]}` : ''}</button>`).join('')}</div>`;
     ctx.state.products?.set(b.id, b);
-    return `<div class="msg ${side}">${name}<div class="bubble prod" data-msg="${E(m.id)}">${fwd}<span class="lbl small">${m.mine ? 'You shared' : isGroup ? 'Shared with the group' : 'Shared with you'}</span>${q}${card}${m.text ? `<div class="note">${mentionHtml(m.text, m, conv)}</div>` : ''}${add}${meta}</div>${chips}${reacts}</div>`;
+    const bub = `<div class="bubble prod" data-msg="${E(m.id)}">${fwd}<span class="lbl small">${m.mine ? 'You shared' : isGroup ? 'Shared with the group' : 'Shared with you'}</span>${q}${card}${m.text ? `<div class="note">${mentionHtml(m.text, m, conv)}</div>` : ''}${add}${meta}</div>`;
+    // Others' deals: a forward button beside the card, to pass it on to another friend or group in one tap.
+    const row = m.mine ? bub : `<div class="bwrap">${bub}<button type="button" class="fwd-quick" data-fwd="${E(m.id)}" aria-label="Forward this deal">${ICON.forward}</button></div>`;
+    return `<div class="msg ${side}">${name}${row}${chips}${reacts}</div>`;
   }
   return `<div class="msg ${side}">${name}<div class="bubble" data-msg="${E(m.id)}">${fwd}${q}<span class="txt">${mentionHtml(m.text, m, conv)}</span>${meta}</div>${chips}</div>`;
 }
@@ -742,14 +813,37 @@ export async function infoPage(key) {
     if (!confirm(`Dissolve “${g.title}”? Everyone is taken out of the group and all its messages are deleted. This can't be undone.`)) return;
     try { await api(`/api/groups/${enc(g.id)}`, { method: 'DELETE' }); soc.invalidate(); forget(key); listCache = null; toast('Group dissolved'); window.fwGo('#/chats', { replace: true }); } catch (e) { toast(e.message); }
   });
-  // Shared deals: every product shared here, with today's best price.
+  // Shared deals: every product shared here, newest first, with today's best price. In a group, the owner can swipe
+  // a deal left to remove it for everyone (it leaves the chat; replies quoting it say it was removed).
   const deals = await api(`/api/conv/${enc(key)}/products`).catch(() => ({ items: [] }));
   const el = $('#deals');
   if (!el) return;
-  el.innerHTML = deals.items.length ? `<div class="rail" tabindex="0" aria-label="Products shared in this chat, swipe for more">${deals.items.map((it) => ctx.tile(it.best)).join('')}</div>
-      <p class="small muted" style="margin:6px 2px 0">${deals.items.length} product${deals.items.length === 1 ? '' : 's'} shared here · today's best price</p>`
+  const owner = isGroup && g.isOwner;
+  const { RET, money, thumb, ago } = ctx;
+  const dealRow = (it) => {
+    const b = it.best, save = ctx.soc.saveOf(b);
+    const row = `<a class="r deal" href="#/p/${enc(b.id)}">${thumb(b)}<span class="n"><b>${E(it.product.name)}</b>
+        <span class="small"><span class="ret ${b.retailer}">${RET[b.retailer] || b.retailer}</span> <b class="num">${money(b.effective)}</b>${save ? ` <span class="save-line num">Save ${money(save)}</span>` : ''}</span>
+        <span class="small muted">Shared by ${E(it.by)} · ${ago(it.at)}${it.stores > 1 ? ` · cheapest of ${it.stores} stores` : ''}</span></span></a>`;
+    ctx.state.products?.set(b.id, b);
+    return owner ? `<div class="swipe" data-pid="${E(it.product.id)}" data-name="${E(it.product.name)}"><button type="button" class="swipe-del" tabindex="-1" aria-label="Remove ${E(it.product.name)}">${ctx.TRASH}</button>${row}</div>` : row;
+  };
+  el.innerHTML = deals.items.length ? `<div class="card list-rows deals-list">${deals.items.map(dealRow).join('')}</div>
+      <p class="small muted" style="margin:6px 2px 0">${deals.items.length} product${deals.items.length === 1 ? '' : 's'} shared here · today's best price${owner ? ' · swipe left to remove one' : ''}</p>`
     : '<p class="small muted">Nothing shared here yet. Tap ＋ in the chat to share a product from My List.</p>';
-  ctx.refreshHearts?.();
+  if (owner && deals.items.length) ctx.bindSwipe($('.deals-list'), (w, close) => {
+    let done = false;
+    ctx.sheet(`<div class="confirm"><b>Remove this deal from the group?</b><span class="small muted">${E(w.dataset.name)} · It is deleted from the chat for everyone. Replies that quoted it will say it was removed by the group owner.</span>
+      <div class="row"><button class="btn light" id="no" style="flex:1">Keep it</button><button class="btn danger-solid" id="yes" style="flex:1">Remove</button></div><div class="err" id="e"></div></div>`, (sh, closeSheet) => {
+      $('#no', sh).onclick = closeSheet;
+      $('#yes', sh).onclick = async () => {
+        try {
+          await api(`/api/groups/${enc(g.id)}/deals/${enc(w.dataset.pid)}`, { method: 'DELETE' });
+          done = true; closeSheet(); toast('Deal removed'); convCache.delete(key); listCache = null; reload();
+        } catch (x) { $('#e', sh).textContent = x.message; }
+      };
+    }, () => { if (!done) close(w); });
+  });
 }
 
 // ---------- Settings → Privacy ----------

@@ -1877,7 +1877,7 @@ let cvMod;
 async function cv() {
   if (!cvMod) {
     const s = await soc();
-    cvMod = await import('/convo.js?v=1');
+    cvMod = await import('/convo.js?v=2');
     cvMod.init({ api, esc, toast, app, state, sheet, RET, money, thumb, ago, tile, heart, refreshHearts, bindSwipe, TRASH, soc: s });
   }
   return cvMod;
