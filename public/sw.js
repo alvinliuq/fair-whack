@@ -1,6 +1,6 @@
 // Fair Whack service worker: offline shell + push notifications.
-const CACHE = 'fw-shell-v139';
-const SHELL = ['/', '/index.html', '/app.css?v=94', '/app.js?v=118', '/profile.js?v=17', '/household.js?v=8', '/fuel.js?v=11', '/servo-merge.js?v=1', '/maps.js?v=2', '/barcode.js?v=4', '/tap.js?v=1', '/social.js?v=10', '/brands.js?v=12', '/admin-matches.js?v=5', '/manifest.webmanifest', '/icons/icon-192.png'];
+const CACHE = 'fw-shell-v140';
+const SHELL = ['/', '/index.html', '/app.css?v=95', '/app.js?v=119', '/profile.js?v=17', '/household.js?v=8', '/fuel.js?v=11', '/servo-merge.js?v=1', '/maps.js?v=2', '/barcode.js?v=4', '/tap.js?v=1', '/social.js?v=10', '/brands.js?v=12', '/admin-matches.js?v=5', '/manifest.webmanifest', '/icons/icon-192.png'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));

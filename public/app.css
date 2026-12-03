@@ -1310,3 +1310,7 @@ body.on-store .grid .tile .foot .unit { display: none; }
 .wtb-go { display: inline-flex; align-items: center; gap: 3px; min-height: 44px; padding: 0 8px; font-size: 14px; font-weight: 700; color: var(--pine-2); text-decoration: none; }
 .wtb-go.off { min-width: 30px; padding: 0; }
 .wtb svg.ext { width: 14px; height: 14px; stroke-width: 2.6; }
+
+/* Was prices: struck through everywhere, like the tiles. */
+.was { text-decoration: line-through; color: var(--ink-3); font-weight: 600; }
+.note .was { margin-right: 6px; }

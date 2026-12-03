@@ -186,7 +186,7 @@ function offerRow(o, best, lp = false) {
   return `<a class="offer ${best && !lp ? 'best' : ''}" href="#/p/${encodeURIComponent(o.id)}">
     <div class="l"><span class="ret ${o.retailer}">${RET[o.retailer]}</span>${badges(o)}${best && !lp ? '<span class="tag-best">Cheapest</span>' : ''}</div>
     <div class="p num"${lp ? ` data-cents="${o.effective ?? ''}"${o.trusted === false ? ' data-unsure' : ''}` : ''}>${money(o.effective)}${lp ? LP : ''}</div>
-    <div class="note">${o.was ? `was ${money(o.was)}` : ''}${save}${unsure}</div>
+    <div class="note">${o.was ? `<s class="was num">${money(o.was)}</s>` : ''}${save}${unsure}</div>
     <div class="u num">${esc(unitText(o))}${o.perUse ? ` · ${money(o.perUse)}/use` : ''}</div>
   </a>`;
 }
@@ -1102,7 +1102,7 @@ views.product = async (q, id) => {
     app.innerHTML = `
       <div class="hero">${thumb(p)}<div><span class="ret ${p.retailer}">${RET[p.retailer]}</span><h1>${esc(p.name)}</h1><div class="small muted">${esc(p.size || '')}${p.brand ? ` · ${esc(p.brand)}` : ''}</div>${badges(p, { stale: false })}</div></div>
       <div class="facts">
-        <div class="fact"><b class="num" data-cents="${p.effective ?? ''}" data-self${p.trusted === false ? ' data-unsure' : ''}>${money(p.effective)}${LP}</b><span>${p.was ? `was ${money(p.was)}` : 'Current price'}${p.multibuy ? ` · ${esc(p.promoText)}` : ''}</span>${SAVE(p)}</div>
+        <div class="fact"><b class="num" data-cents="${p.effective ?? ''}" data-self${p.trusted === false ? ' data-unsure' : ''}>${money(p.effective)}${LP}</b><span>${p.was ? `<s class="was num">${money(p.was)}</s>` : 'Current price'}${p.multibuy ? ` · ${esc(p.promoText)}` : ''}</span>${SAVE(p)}</div>
         ${secondFact(p)}
       </div>
       <p class="small ${p.trusted === false ? 'unsure-line' : 'muted'}" id="pchk">${p.verifyStatus === 'gone' ? `<b>No longer on ${RET[p.retailer]}'s website.</b>` : p.trusted === false ? `Not confirmed with ${RET[p.retailer]} since ${ago(p.checkedAt)} — this price may be out of date. Checking now…` : `✓ Checked ${ago(p.checkedAt)}.`} ${p.anomaly ? '<b>Unusual price change, being checked.</b>' : ''}</p>
@@ -1732,7 +1732,7 @@ views.same = async (q, itemId) => {
   const row = (o, hidden) => `<div class="offer same-row ${!hidden && o.id === cheapest.id && d.offers.length > 1 ? 'best' : ''} ${hidden ? 'hidden-row' : ''}">
       <a class="same-main" href="#/p/${encodeURIComponent(o.id)}">${thumb(o)}<span class="l"><span class="ret ${o.retailer}">${RET[o.retailer]}</span>${hidden ? '' : badges(o)}${!hidden && o.id === cheapest.id && d.offers.length > 1 ? '<span class="tag-best">Cheapest</span>' : ''}
         <span class="small">${esc(o.name)}${o.size && !o.name.toLowerCase().includes(String(o.size).toLowerCase()) ? ` · ${esc(o.size)}` : ''}</span>${o.id === p.id ? '<span class="small muted">On your list</span>' : ''}</span></a>
-      <span class="p num">${money(o.effective)}${o.was ? `<small class="muted">was ${money(o.was)}</small>` : ''}${SAVE(o, 'small')}<small class="muted">${esc(unitText(o))}</small></span>
+      <span class="p num">${money(o.effective)}${o.was ? `<small class="muted was">${money(o.was)}</small>` : ''}${SAVE(o, 'small')}<small class="muted">${esc(unitText(o))}</small></span>
       <span class="acts">${hidden ? `<button class="btn small light" data-putback="${esc(o.id)}">Put back</button>` : heart(o)}</span>
     </div>`;
   app.innerHTML = `<a class="back" href="#/lists">‹ My List</a>
