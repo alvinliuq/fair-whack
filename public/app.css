@@ -1565,3 +1565,30 @@ input, textarea, [contenteditable="true"] { -webkit-user-select: text; user-sele
 .msg.me .bubble:not(.prod) .quote { background: #fff; border-color: rgba(255, 255, 255, .6); box-shadow: 0 1px 2px rgba(20, 10, 60, .12); }
 .msg.me .bubble:not(.prod) .quote b { color: #6E6880; }
 .bubble .quote.mine::before { background: var(--grape); }
+/* A reply to a shared product quotes the whole card. */
+.bubble .quote.qcard { gap: 6px; }
+.bubble .quote .qprod { display: flex; gap: 10px; align-items: center; width: 100%; -webkit-line-clamp: unset; overflow: visible; }
+.bubble .quote .qprod .thumb { width: 56px; height: 56px; flex: none; border-radius: 8px; }
+.bubble .quote .qprod .n { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.bubble .quote .qprod .nm { font-weight: 700; font-size: 13.5px; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; color: #1B1530; }
+.bubble .quote .qprod .small { font-size: 12.5px; color: #1B1530; display: block; -webkit-line-clamp: unset; }
+.bubble .quote .qprod .small b { color: #1B1530; font-size: 13px; }
+.bubble .quote .qprod .save-line { font-size: 12px; font-weight: 700; color: var(--save); }
+.bubble .quote .qnote { font-size: 13px; color: #4A4458; }
+.compose-ctx .qthumb .thumb { width: 38px; height: 38px; border-radius: 6px; flex: none; }
+/* (reply card fixes: the general quote text rules must not reach inside the product card) */
+.bubble .quote .qprod * { -webkit-line-clamp: unset; opacity: 1; }
+.bubble .quote .qprod .small span { display: inline; overflow: visible; }
+.bubble .quote .qprod .small .ret { display: inline-flex; }
+.bubble .quote .qprod { background: #fff; border: 1px solid #E6E2F0; border-radius: 10px; padding: 6px; margin-top: 2px; }
+.bubble .quote .qprod .thumb { width: 56px; height: 56px; flex: none; border-radius: 8px; background: #fff; display: grid; place-items: center; overflow: hidden; }
+.bubble .quote .qprod .thumb img { width: 100%; height: 100%; object-fit: contain; mix-blend-mode: multiply; }
+.bubble .quote .qprod .thumb .ph { font-size: 20px; }
+.bubble .quote .qprod .n { display: flex; flex-direction: column; overflow: hidden; }
+.bubble .quote .qprod .nm { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.msg.me .bubble:not(.prod) .quote .qprod { border-color: #ECE9F3; background: #FAF9FD; }
+.compose-ctx .qthumb .thumb { display: grid; place-items: center; overflow: hidden; background: #fff; }
+.compose-ctx .qthumb .thumb img { width: 100%; height: 100%; object-fit: contain; }
+.bubble .quote .qprod .thumb .ph { color: var(--lilac); }
+.compose-ctx .qthumb .thumb .ph { font-size: 16px; color: var(--lilac); }
+.bubble .quote .qprod .small b.num { color: #1B1530; font-weight: 800; }

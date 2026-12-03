@@ -86,10 +86,13 @@ export function registerConvoRoutes(d) {
       d.chatProducts(env, rows.filter((r) => !r.deleted_at).map((r) => r.product_id)),
       d.chatReactions(env, ids),
       d.chatContacts(env, me, rows.filter((r) => !r.deleted_at).map((r) => r.contact_id)),
-      quoteIds.length ? all(env, `SELECT m.id, m.from_user, m.kind, m.body, m.deleted_at, m.removed_by, p.name AS pname, u.name AS fname FROM chat_messages m
+      quoteIds.length ? all(env, `SELECT m.id, m.from_user, m.kind, m.body, m.product_id, m.deleted_at, m.removed_by, p.name AS pname, u.name AS fname FROM chat_messages m
           LEFT JOIN retailer_product p ON p.id = m.product_id LEFT JOIN users u ON u.id = m.from_user WHERE m.id IN (${qs(quoteIds.length)})`, ...quoteIds) : [],
     ]);
     const q = new Map(quotes.map((x) => [x.id, x]));
+    // A reply to a shared product shows the whole product card (photo, name, store, today's price).
+    const qProdIds = quotes.filter((x) => x.kind === 'product' && x.product_id && !x.deleted_at && !x.removed_by && !prods.has(x.product_id)).map((x) => x.product_id);
+    if (qProdIds.length) for (const [id, v] of await d.chatProducts(env, qProdIds)) prods.set(id, v);
     return rows.map((r) => {
       const rs = reacts.get(r.id) || [];
       const counts = {};
@@ -101,7 +104,8 @@ export function registerConvoRoutes(d) {
         forwarded: !!r.forwarded, replyTo: r.reply_to || null, removed: !!r.removed_by,
         mentions: r.mentions ? JSON.parse(r.mentions) : [],
         quote: qt ? { id: qt.id, mine: qt.from_user === me, from: qt.from_user === me ? 'You' : qt.fname || 'Someone', kind: qt.kind,
-          text: qt.removed_by ? 'This deal was removed by the group owner' : qt.deleted_at ? 'Message deleted' : qt.kind === 'product' ? `🛒 ${qt.pname || 'A product'}` : qt.kind === 'contact' ? '🤝 A friend’s card' : (qt.body || '').slice(0, 140) } : null,
+          text: qt.removed_by ? 'This deal was removed by the group owner' : qt.deleted_at ? 'Message deleted' : qt.kind === 'product' ? `🛒 ${qt.pname || 'A product'}` : qt.kind === 'contact' ? '🤝 A friend’s card' : (qt.body || '').slice(0, 140),
+          ...(qt.kind === 'product' && !qt.deleted_at && !qt.removed_by && prods.has(qt.product_id) ? { card: prods.get(qt.product_id), note: (qt.body || '').slice(0, 140) || null } : {}) } : null,
         ...(r.contact_id && !r.deleted_at && people.has(r.contact_id) ? { contact: people.get(r.contact_id) } : {}),
         ...(r.product_id && !r.deleted_at ? prods.get(r.product_id) || {} : {}),
         reactions: { mine: rs.find((x) => x.user_id === me)?.emoji || null, counts, by: rs.map((x) => ({ name: x.user_id === me ? 'You' : names.get(x.user_id) || 'Someone', emoji: x.emoji })) },

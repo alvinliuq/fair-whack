@@ -378,7 +378,7 @@ export async function convoPage(key) {
   const showCtx = () => {
     const el = $('#cctx');
     if (editing) { el.hidden = false; el.innerHTML = `<span class="bar"></span><span class="q"><b>Editing message</b><span class="small muted">${E((editing.text || '').slice(0, 90))}</span></span><button type="button" class="x" aria-label="Cancel editing">✕</button>`; }
-    else if (quote) { el.hidden = false; el.innerHTML = `<span class="bar"></span><span class="q"><b>${E(quote.mine ? 'You' : quote.from.name)}</b><span class="small muted">${E(quoteText(quote))}</span></span><button type="button" class="x" aria-label="Cancel reply">✕</button>`; }
+    else if (quote) { el.hidden = false; el.innerHTML = `<span class="bar"></span>${quote.kind === 'product' && quote.best ? `<span class="qthumb">${ctx.thumb(quote.best)}</span>` : ''}<span class="q"><b>${E(quote.mine ? 'You' : quote.from.name)}</b><span class="small muted">${E(quoteText(quote))}</span></span><button type="button" class="x" aria-label="Cancel reply">✕</button>`; }
     else { el.hidden = true; el.innerHTML = ''; }
     el.querySelector('.x')?.addEventListener('click', () => { if (editing) { editing = null; ta.value = ''; grow(); } quote = null; showCtx(); });
   };
@@ -638,7 +638,7 @@ function renderMsg(m, { isGroup, showName, ticks, conv }) {
   const meta = `<span class="meta">${m.editedAt ? '<span class="ed">edited</span>' : ''}${hhmm(m.createdAt)}${ticks}</span>`;
   if (m.deleted) return `<div class="msg ${side}">${name}<div class="bubble gone" data-msg="${E(m.id)}">${m.mine ? 'You deleted this message' : 'This message was deleted'}${meta}</div></div>`;
   const fwd = m.forwarded ? '<span class="fwd">↪ Forwarded</span>' : '';
-  const q = m.quote ? `<button type="button" class="quote ${m.quote.mine ? 'mine' : ''}" data-quote="${E(m.quote.id)}"><b>${E(m.quote.from)}</b><span>${E(m.quote.text)}</span></button>` : '';
+  const q = m.quote ? quoteHtml(m.quote) : '';
   const rx = m.reactions || {};
   const counts = Object.entries(rx.counts || {}).filter(([k, n]) => n && QUICK.includes(k));
   const chips = counts.length ? `<button type="button" class="rx-chips" data-who="${E(m.id)}">${counts.map(([k, n]) => `${k}${n > 1 ? `<span>${n}</span>` : ''}`).join('')}</button>` : '';
@@ -674,6 +674,20 @@ function renderMsg(m, { isGroup, showName, ticks, conv }) {
     return `<div class="msg ${side}">${name}${row}${chips}${reacts}</div>`;
   }
   return `<div class="msg ${side}">${name}<div class="bubble" data-msg="${E(m.id)}">${fwd}${q}<span class="txt">${mentionHtml(m.text, m, conv)}</span>${meta}</div>${chips}</div>`;
+}
+
+/** The quoted message inside a reply. A shared product shows as its whole card; tap jumps to it. */
+function quoteHtml(qt) {
+  const { RET, money, thumb } = ctx;
+  if (qt.card) {
+    const b = qt.card.best, save = ctx.soc.saveOf(b);
+    return `<button type="button" class="quote qcard ${qt.mine ? 'mine' : ''}" data-quote="${E(qt.id)}"><b>${E(qt.from)}</b>
+      <span class="qprod">${thumb(b)}<span class="n"><span class="nm">${E(qt.card.product.name)}</span>
+        <span class="small"><span class="ret ${b.retailer}">${RET[b.retailer] || b.retailer}</span> <b class="num">${money(b.effective)}</b>${b.was && save ? ` <s class="muted num">${money(b.was)}</s>` : ''}</span>
+        ${save ? `<span class="save-line num">Save ${money(save)}</span>` : ''}</span></span>
+      ${qt.note ? `<span class="qnote">${E(qt.note)}</span>` : ''}</button>`;
+  }
+  return `<button type="button" class="quote ${qt.mine ? 'mine' : ''}" data-quote="${E(qt.id)}"><b>${E(qt.from)}</b><span>${E(qt.text)}</span></button>`;
 }
 
 function whoReacted(m) {
