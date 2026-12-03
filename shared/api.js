@@ -2169,6 +2169,11 @@ function chatCleanup(db, id) {
     db.prepare('DELETE FROM chat_messages WHERE from_user = ? OR to_user = ?').bind(id, id),
     db.prepare('DELETE FROM chat_reads WHERE user_id = ?').bind(id),
     db.prepare('DELETE FROM chat_group_members WHERE user_id = ?').bind(id),
+    // Groups left with fewer than 2 people are dissolved.
+    ...['DELETE FROM chat_reactions WHERE message_id IN (SELECT id FROM chat_messages WHERE pair IN (SELECT \'g:\' || id FROM small))',
+      'DELETE FROM chat_messages WHERE pair IN (SELECT \'g:\' || id FROM small)', 'DELETE FROM chat_reads WHERE pair IN (SELECT \'g:\' || id FROM small)',
+      'DELETE FROM chat_group_members WHERE group_id IN (SELECT id FROM small)', 'DELETE FROM chat_groups WHERE id IN (SELECT id FROM small)']
+      .map((q) => db.prepare(`WITH small AS (SELECT g.id FROM chat_groups g WHERE (SELECT COUNT(*) FROM chat_group_members m WHERE m.group_id = g.id) < 2) ${q}`)),
     db.prepare('DELETE FROM share_link_views WHERE user_id = ? OR owner_id = ?').bind(id, id),
     db.prepare('DELETE FROM friend_suggest_hidden WHERE user_id = ? OR other_id = ?').bind(id, id),
   ];

@@ -122,12 +122,15 @@ export function registerChatRoutes(d) {
     const friends = (await env.DB.prepare(`SELECT f.pair, u.id, u.name, u.handle, f.updated_at FROM friendships f
         JOIN users u ON u.id = CASE WHEN f.a = ? THEN f.b ELSE f.a END
         WHERE f.status = 'accepted' AND (f.a = ? OR f.b = ?)`).bind(me, me, me).all()).results;
+    // A chat I deleted shows again only once there is something newer than the moment I deleted it.
+    const cleared = new Map((await env.DB.prepare('SELECT pair, cleared_at FROM chat_reads WHERE user_id = ? AND cleared_at IS NOT NULL').bind(me).all()).results.map((r) => [r.pair, r.cleared_at]));
     const last = new Map((await env.DB.prepare(`SELECT m.*, p.name AS pname, cu.name AS cname FROM chat_messages m LEFT JOIN retailer_product p ON p.id = m.product_id LEFT JOIN users cu ON cu.id = m.contact_id
-        WHERE (m.from_user = ? OR m.to_user = ?) AND m.created_at = (SELECT MAX(x.created_at) FROM chat_messages x WHERE x.pair = m.pair)`).bind(me, me).all()).results.map((m) => [m.pair, m]));
+        WHERE (m.from_user = ? OR m.to_user = ?) AND m.created_at = (SELECT MAX(x.created_at) FROM chat_messages x WHERE x.pair = m.pair)`).bind(me, me).all()).results
+      .filter((m) => !cleared.has(m.pair) || m.created_at > cleared.get(m.pair)).map((m) => [m.pair, m]));
     const unread = new Map((await env.DB.prepare(`SELECT m.pair, COUNT(*) AS n FROM chat_messages m LEFT JOIN chat_reads r ON r.user_id = ? AND r.pair = m.pair
         WHERE m.to_user = ? AND m.deleted_at IS NULL AND m.created_at > COALESCE(r.read_at, '') GROUP BY m.pair`).bind(me, me).all()).results.map((r) => [r.pair, r.n]));
     const names = new Map(friends.map((f) => [f.id, f.name]));
-    const chats = friends.map((f) => {
+    const chats = friends.filter((f) => !cleared.has(f.pair) || last.has(f.pair)).map((f) => {
       const m = last.get(f.pair);
       return { friend: { id: f.id, name: f.name, handle: f.handle }, last: m ? { text: preview(m, me, names), at: m.created_at, kind: m.kind } : null, unread: unread.get(f.pair) || 0, at: m?.created_at || f.updated_at };
     });
@@ -144,11 +147,13 @@ export function registerChatRoutes(d) {
   route('GET', '/api/chats/:id', async ({ env, user, params, url }) => {
     const me = user.id;
     const { pair, friend } = await friendOf(env, me, params.id);
-    const after = url.searchParams.get('after'), before = url.searchParams.get('before');
+    const cl = (await env.DB.prepare('SELECT cleared_at FROM chat_reads WHERE user_id = ? AND pair = ?').bind(me, pair).first())?.cleared_at || '';
+    let after = url.searchParams.get('after'), before = url.searchParams.get('before');
+    if (after && after < cl) after = cl;
     let rows;
     if (after) rows = (await env.DB.prepare('SELECT * FROM chat_messages WHERE pair = ? AND created_at > ? ORDER BY created_at LIMIT 100').bind(pair, after).all()).results;
-    else rows = (await env.DB.prepare(`SELECT * FROM chat_messages WHERE pair = ? ${before ? 'AND created_at < ?' : ''} ORDER BY created_at DESC LIMIT ${PAGE + 1}`)
-      .bind(...(before ? [pair, before] : [pair])).all()).results.reverse();
+    else rows = (await env.DB.prepare(`SELECT * FROM chat_messages WHERE pair = ? AND created_at > ? ${before ? 'AND created_at < ?' : ''} ORDER BY created_at DESC LIMIT ${PAGE + 1}`)
+      .bind(...(before ? [pair, cl, before] : [pair, cl])).all()).results.reverse();
     const more = !after && rows.length > PAGE;
     if (more) rows = rows.slice(1);
     const messages = await messagesOut(env, me, rows);
@@ -268,6 +273,31 @@ export function registerChatRoutes(d) {
     return json({ ok: true, status });
   });
 
+  /**
+   * Delete a 1:1 chat for me (Chats → swipe left): it leaves my list and its history is gone for me; products this
+   * friend shared leave my "Shared with you". It shows again when either of us sends something new. Messages both of
+   * us have deleted are removed for good. Works whether or not we are still friends.
+   */
+  route('DELETE', '/api/chats/:id', async ({ env, user, params }) => {
+    const me = user.id, other = params.id;
+    if (other === me || /^g:/.test(other)) throw new HttpError(400, 'Not a chat');
+    const pair = pairOf(me, other), at = nowIso();
+    await env.DB.batch([
+      env.DB.prepare(`INSERT INTO chat_reads (user_id, pair, read_at, cleared_at) VALUES (?, ?, ?, ?)
+          ON CONFLICT(user_id, pair) DO UPDATE SET read_at = excluded.read_at, cleared_at = excluded.cleared_at`).bind(me, pair, at, at),
+      env.DB.prepare('DELETE FROM shares WHERE from_user = ? AND to_user = ?').bind(other, me),
+    ]);
+    const theirs = (await env.DB.prepare('SELECT cleared_at FROM chat_reads WHERE user_id = ? AND pair = ?').bind(other, pair).first())?.cleared_at;
+    if (theirs) {
+      const upTo = theirs < at ? theirs : at;
+      await env.DB.batch([
+        env.DB.prepare('DELETE FROM chat_reactions WHERE message_id IN (SELECT id FROM chat_messages WHERE pair = ? AND created_at <= ?)').bind(pair, upTo),
+        env.DB.prepare('DELETE FROM chat_messages WHERE pair = ? AND created_at <= ?').bind(pair, upTo),
+      ]);
+    }
+    return json({ ok: true });
+  });
+
   /** React to a friend's message: like | want | bought, or null to take it back. */
   route('POST', '/api/chat-messages/:id/react', async ({ env, user, params, request }) => {
     const m = await env.DB.prepare(`SELECT * FROM chat_messages WHERE id = ? AND (from_user = ? OR to_user = ?
@@ -326,6 +356,7 @@ export function registerChatRoutes(d) {
         WHERE m.kind = 'product' AND m.to_user = ? AND m.deleted_at IS NULL AND m.created_at > ?
           AND (m.product_id = ? OR (? IS NOT NULL AND mp.canonical_product_id = ?))
           AND NOT EXISTS (SELECT 1 FROM chat_messages a WHERE a.kind = 'added' AND a.reply_to = m.id)
+          AND m.created_at > COALESCE((SELECT r.cleared_at FROM chat_reads r WHERE r.user_id = m.to_user AND r.pair = m.pair), '')
         ORDER BY m.created_at DESC LIMIT 1`).bind(user.id, since, p.id, p.c, p.c).first();
     if (!m) return;
     const me = await ensureSocial(env, user);

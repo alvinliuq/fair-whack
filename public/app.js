@@ -1408,9 +1408,27 @@ const TRASH = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke
  * anywhere else closes it, and tapping the open row only closes it.
  */
 function bindSwipeRemove(root, onRemoved) {
+  bindSwipe(root, (w, close) => {
+    const name = w.dataset.name;
+    let removed = false;
+    sheet(`<div class="confirm"><b>Remove this item from My List?</b><span class="small muted">${esc(name)} · You'll stop getting alerts for it.</span>
+      <div class="row"><button class="btn light" id="no" style="flex:1">Keep it</button><button class="btn danger-solid" id="yes" style="flex:1">Remove</button></div><div class="err" id="e"></div></div>`, (s, closeSheet) => {
+      $('#no', s).onclick = closeSheet;
+      $('#yes', s).onclick = async () => {
+        try { await api(`/api/items/${encodeURIComponent(w.dataset.item)}`, { method: 'DELETE' }); removed = true; closeSheet(); toast('Removed from your list'); await onRemoved?.(); }
+        catch (x) { $('#e', s).textContent = x.message; }
+      };
+    }, () => { if (!removed) close(w); });
+  });
+}
+/**
+ * Swipe a row left to show a red round delete button (My List items, Chats). `.swipe` wraps the button and the row
+ * (`.r`); onDelete(wrapper, closeRow) runs when the button is tapped (ask first there).
+ */
+function bindSwipe(root, onDelete) {
   const W = 58; // button (38px, same as the heart) + margins
   let open = null, g = null, justSwiped = false;
-  const rowOf = (w) => w.querySelector('.r.item');
+  const rowOf = (w) => w.querySelector(':scope > .r');
   const setX = (w, x, anim) => { const r = rowOf(w); r.style.transition = anim ? 'transform .2s ease-out' : 'none'; r.style.transform = x ? `translateX(${x}px)` : ''; w.classList.toggle('open', x < 0); };
   const close = (w = open) => { if (w) setX(w, 0, true); if (w === open) open = null; };
   root.addEventListener('touchstart', (e) => {
@@ -1449,16 +1467,7 @@ function bindSwipeRemove(root, onRemoved) {
     const w = e.target.closest('.swipe');
     if (e.target.closest('.swipe-del')) {
       e.preventDefault(); e.stopPropagation();
-      const name = w.dataset.name;
-      let removed = false;
-      sheet(`<div class="confirm"><b>Remove this item from My List?</b><span class="small muted">${esc(name)} · You'll stop getting alerts for it.</span>
-        <div class="row"><button class="btn light" id="no" style="flex:1">Keep it</button><button class="btn danger-solid" id="yes" style="flex:1">Remove</button></div><div class="err" id="e"></div></div>`, (s, closeSheet) => {
-        $('#no', s).onclick = closeSheet;
-        $('#yes', s).onclick = async () => {
-          try { await api(`/api/items/${encodeURIComponent(w.dataset.item)}`, { method: 'DELETE' }); removed = true; closeSheet(); toast('Removed from your list'); await onRemoved?.(); }
-          catch (x) { $('#e', s).textContent = x.message; }
-        };
-      }, () => { if (!removed) close(w); });
+      onDelete(w, close);
       return;
     }
     if (justSwiped || (w && w === open)) { e.preventDefault(); e.stopPropagation(); if (!justSwiped) close(w); }
@@ -1839,7 +1848,7 @@ views.more = async () => (await prof()).more();
 // Friends and sharing (Me button, top right on every page).
 let socMod;
 async function soc() {
-  if (!socMod) { socMod = await import('/social.js?v=15'); socMod.init({ api, esc, toast, app, state, logout, sheet, RET, money, thumb, heart, ago, tile, markMe, refreshHearts }); }
+  if (!socMod) { socMod = await import('/social.js?v=16'); socMod.init({ api, esc, toast, app, state, logout, sheet, RET, money, thumb, heart, ago, tile, markMe, refreshHearts, bindSwipe, TRASH }); }
   return socMod;
 }
 // FW2.2 "Your Brands, Your Deals" (public/brands.js): Home rail, campaign pages, brand alerts, Admin → Brand deals.
@@ -2069,12 +2078,18 @@ let iosStack = [];
 let shownDepth = depth(), pendingRoot = null, bouncing = false, lastPop = 0, lastRouted = null;
 try { sessionStorage.removeItem('fw.back'); } catch {} // the old way back (before real history steps)
 function navTo(fromHash) { leftHash = withoutMe(fromHash || '#/'); route(); }
+// Chats (3 Dec): going back from any chat or group (back arrow, swipe from the left edge, phone back) always lands on
+// Chats. Moving from one chat to another (e.g. starting a group from a 1:1 chat) replaces the step, so chats never
+// stack up; a chat opened from Chats goes back by a real step, one opened from anywhere else replaces itself with Chats.
+const isChatHash = (h) => /^#\/(chat|group)\//.test(withoutMe(h || ''));
 /** Go to a page. replace: true = this move is not a step to come back to (tabs inside a page). */
 function fwGo(to, { replace = false } = {}) {
   to = String(to || '#/');
   if (to.startsWith('/#')) to = to.slice(1);
   const cur = location.hash || '#/';
   if (to === cur || (to === '#/' && cur === '')) { route(); return; }
+  const chatHop = isChatHash(cur) && isChatHash(to);
+  if (chatHop) replace = true;
   if (NO_HIST) {
     if (isRootHash(to)) iosStack = [];
     else if (!replace) iosStack = [...iosStack, cur].slice(-40);
@@ -2091,15 +2106,26 @@ function fwGo(to, { replace = false } = {}) {
     // Leaving from the full-screen search: its step is a copy of the page under it, so use it for the new page.
     history.replaceState({ fwd: d + 1 }, '', to);
   } else if (replace) {
-    history.replaceState({ fwd: d }, '', to);
+    history.replaceState({ fwd: d, ...(chatHop && history.state?.fromChats ? { fromChats: 1 } : {}) }, '', to);
   } else {
-    history.pushState({ fwd: d + 1 }, '', to);
+    history.pushState({ fwd: d + 1, ...(isChatHash(to) && /^#\/chats\b/.test(withoutMe(cur)) ? { fromChats: 1 } : {}) }, '', to);
   }
   shownDepth = depth();
   navTo(cur);
 }
 /** One step back from a page inside a tab: where it came from, or else its tab page. */
 function fwBack() {
+  if (isChatHash(location.hash)) {
+    if (NO_HIST) {
+      const cur = location.hash;
+      while (iosStack.length && isChatHash(iosStack[iosStack.length - 1])) iosStack.pop();
+      if (/^#\/chats\b/.test(withoutMe(iosStack[iosStack.length - 1] || ''))) iosStack.pop();
+      history.replaceState({ fwd: 0 }, '', '#/chats');
+      navTo(cur); return;
+    }
+    if (depth() > 0 && history.state?.fromChats) { history.back(); return; }
+    fwGo('#/chats', { replace: true }); return;
+  }
   if (NO_HIST) {
     const cur = location.hash || '#/', prev = iosStack.pop();
     history.replaceState({ fwd: 0 }, '', prev || TAB_HOME[curTab()] || '#/');

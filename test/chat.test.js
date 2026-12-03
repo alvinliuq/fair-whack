@@ -227,3 +227,32 @@ test('recommend a friend: card in the chat, add from the card, suggestion, rules
   const r = await a.call(`/api/friends/${x.id}/recommend`, { to: [b.id, c.id, x.id] });
   assert.equal(r.sent, 2);
 });
+
+test('delete a chat: gone from my list and history until something new; both deleted = removed for good', async () => {
+  const { person, befriend, env } = setup();
+  const a = await person('Ann'), b = await person('Ben');
+  await befriend(a, b);
+  await a.call(`/api/chats/${b.id}`, { text: 'old one' });
+  await a.call('/api/shares', { product_id: 'jbhifi:1', to: [b.id] });
+  assert.equal((await b.call('/api/chats')).chats.length, 1);
+  assert.equal((await b.call(`/api/chats/${a.id}`, null, 'DELETE')).ok, true);
+  assert.equal((await b.call('/api/chats')).chats.length, 0);
+  assert.equal((await b.call('/api/shares')).shares.length, 0);
+  assert.equal((await b.call('/api/social')).unreadChats, 0);
+  assert.equal((await b.call(`/api/chats/${a.id}`)).messages.length, 0);
+  // Ann still has hers.
+  assert.equal((await a.call(`/api/chats/${b.id}`)).messages.length, 2);
+  // Adding the product Ann shared before the delete doesn't bring the chat back.
+  await b.call('/api/my-list/items', { product_id: 'jbhifi:1' });
+  assert.equal((await b.call('/api/chats')).chats.length, 0);
+  await new Promise((r) => setTimeout(r, 5));
+  await a.call(`/api/chats/${b.id}`, { text: 'new one' });
+  const c = (await b.call('/api/chats')).chats;
+  assert.equal(c.length, 1);
+  assert.equal(c[0].unread, 1);
+  assert.deepEqual((await b.call(`/api/chats/${a.id}`)).messages.map((m) => m.text), ['new one']);
+  // Once Ann deletes too, what both deleted is gone from the database.
+  await a.call(`/api/chats/${b.id}`, null, 'DELETE');
+  assert.equal(env.DB.raw.prepare("SELECT COUNT(*) AS n FROM chat_messages WHERE body = 'old one'").get().n, 0);
+  assert.equal(env.DB.raw.prepare("SELECT COUNT(*) AS n FROM chat_messages WHERE body = 'new one'").get().n, 1);
+});

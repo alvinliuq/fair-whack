@@ -263,16 +263,24 @@ export function registerGroupRoutes(d) {
     return json({ ok: true, added: add.length });
   });
 
-  /** Leave. The last one out deletes the group and its messages. */
+  /** A group needs at least 2 people: below that it is dissolved (messages go, it leaves everyone's Chats). */
+  async function dissolveIfSmall(env, id) {
+    const n = (await env.DB.prepare('SELECT COUNT(*) AS n FROM chat_group_members WHERE group_id = ?').bind(id).first()).n;
+    if (n >= 2) return false;
+    await deleteGroup(env, id);
+    return true;
+  }
+
+  /** Leave. If fewer than 2 people are left, the group is dissolved. */
   route('POST', '/api/groups/:id/leave', async ({ env, user, params }) => {
     const g = await groupMember(env, params.id, user.id);
     await env.DB.batch([
       env.DB.prepare('DELETE FROM chat_group_members WHERE group_id = ? AND user_id = ?').bind(g.id, user.id),
       env.DB.prepare('DELETE FROM chat_reads WHERE user_id = ? AND pair = ?').bind(user.id, gpair(g.id)),
     ]);
+    if (await dissolveIfSmall(env, g.id)) return json({ ok: true, dissolved: true });
     const next = await env.DB.prepare('SELECT u.id, u.name FROM chat_group_members m JOIN users u ON u.id = m.user_id WHERE m.group_id = ? ORDER BY m.joined_at, u.name LIMIT 1').bind(g.id).first();
-    if (!next) await deleteGroup(env, g.id);
-    else {
+    {
       await addEvent(env, g.id, user.id, `${user.name} left the group`);
       if (g.owner_id === user.id) {
         await env.DB.prepare('UPDATE chat_groups SET owner_id = ? WHERE id = ?').bind(next.id, g.id).run();
@@ -304,6 +312,7 @@ export function registerGroupRoutes(d) {
       env.DB.prepare('DELETE FROM chat_group_members WHERE group_id = ? AND user_id = ?').bind(g.id, u.id),
       env.DB.prepare('DELETE FROM chat_reads WHERE user_id = ? AND pair = ?').bind(u.id, gpair(g.id)),
     ]);
+    if (await dissolveIfSmall(env, g.id)) return json({ ok: true, dissolved: true });
     await addEvent(env, g.id, user.id, `${user.name} removed ${u.name}`);
     return json({ ok: true });
   });

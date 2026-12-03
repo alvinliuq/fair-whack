@@ -1413,3 +1413,5 @@ a.chat-add { text-align: center; text-decoration: none; }
 .chat-head .chat-addp { padding: 6px; color: var(--grape); display: grid; place-items: center; }
 .chat-head .chat-addp svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
 .friends-pick .r.fixed { opacity: .7; }
+/* Chats: swipe a chat left to delete it (same control as My List). */
+.list-rows.chats .swipe > .r.chat-row { position: relative; z-index: 1; border-top: 0; background: #fff; touch-action: pan-y; }

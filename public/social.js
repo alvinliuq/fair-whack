@@ -397,18 +397,39 @@ export async function chatsPage() {
   const { app, esc, api, ago } = ctx;
   app.innerHTML = '<h1>Chats</h1><p class="muted">Loading…</p>';
   const d = await api('/api/chats');
-  const friendCount = d.chats.filter((c) => c.friend).length;
+  // Count real friends (a deleted chat is hidden from the list but the friend is still there).
+  const friendCount = (await socialData().catch(() => null))?.friends?.length ?? d.chats.filter((c) => c.friend).length;
   app.innerHTML = `<div class="row chats-head"><h1>Chats</h1><span class="spacer"></span>${friendCount >= 2 ? '<button class="btn small" id="newgroup">＋ New group</button>' : ''}</div>
-    ${d.chats.length ? `<div class="card list-rows chats">${d.chats.map((c) => `<a class="r chat-row ${c.unread ? 'new' : ''}" href="${c.group ? `#/group/${encodeURIComponent(c.group.id)}` : `#/chat/${encodeURIComponent(c.friend.id)}`}">
+    ${d.chats.length ? `<div class="card list-rows chats">${d.chats.map((c) => `<div class="swipe" ${c.group ? `data-group="${esc(c.group.id)}" data-name="${esc(c.group.title)}"` : `data-friend="${esc(c.friend.id)}" data-name="${esc(c.friend.name)}"`}><button type="button" class="swipe-del" tabindex="-1" aria-label="Delete chat with ${esc(c.group ? c.group.title : c.friend.name)}">${ctx.TRASH}</button><a class="r chat-row ${c.unread ? 'new' : ''}" href="${c.group ? `#/group/${encodeURIComponent(c.group.id)}` : `#/chat/${encodeURIComponent(c.friend.id)}`}">
         ${c.group ? '<span class="avatar grp" aria-hidden="true">👥</span>' : `<span class="avatar">${esc(initials(c.friend.name))}</span>`}
         <span class="n"><span class="top"><b>${esc(c.group ? c.group.title : c.friend.name)}</b>${c.last ? `<span class="small muted">${ago(c.last.at)}</span>` : ''}</span>
           <span class="small ${c.unread ? '' : 'muted'} last">${c.last ? esc(c.last.text) : 'Say hi, or share a find'}</span></span>
-        ${c.unread ? `<span class="pill">${c.unread}</span>` : ''}</a>`).join('')}</div>`
+        ${c.unread ? `<span class="pill">${c.unread}</span>` : ''}</a></div>`).join('')}</div>`
       : '<div class="empty"><b>No chats yet</b>Add friends to chat and share good finds. <a href="#/friends">Add friends</a></div>'}
     <div id="pymk"></div>
     <p class="small muted center" style="margin-top:14px">Only friends can message you. <a href="#/friends">My friends</a></p>`;
   suggestions($('#pymk'), () => { invalidate(); chatsPage(); });
   $('#newgroup')?.addEventListener('click', () => newGroupSheet());
+  // Swipe a chat left → delete. 1:1: gone from the list (and its history, for me) until either of us sends something
+  // new. Group: you leave it (a group left with fewer than 2 people is dissolved).
+  const list = $('.chats');
+  if (list) ctx.bindSwipe(list, (w, close) => {
+    const { sheet, toast } = ctx;
+    const grp = w.dataset.group, name = w.dataset.name;
+    let done = false;
+    sheet(`<div class="confirm"><b>${grp ? `Delete “${esc(name)}” and leave the group?` : `Delete your chat with ${esc(name)}?`}</b>
+      <span class="small muted">${grp ? 'The group and its messages leave your Chats. A member can add you back.' : `All messages and shared products in this chat are deleted for you. It shows again if you or ${esc(name)} send something new.`}</span>
+      <div class="row"><button class="btn light" id="no" style="flex:1">Cancel</button><button class="btn danger-solid" id="yes" style="flex:1">Delete</button></div><div class="err" id="e"></div></div>`, (sh, closeSheet) => {
+      $('#no', sh).onclick = closeSheet;
+      $('#yes', sh).onclick = async () => {
+        try {
+          if (grp) await api(`/api/groups/${encodeURIComponent(grp)}/leave`, { method: 'POST' });
+          else await api(`/api/chats/${encodeURIComponent(w.dataset.friend)}`, { method: 'DELETE' });
+          done = true; closeSheet(); toast('Chat deleted'); invalidate(); refreshBadge(); chatsPage();
+        } catch (x) { $('#e', sh).textContent = x.message; }
+      };
+    }, () => { if (!done) close(w); });
+  });
 }
 
 let poll = null;
@@ -779,8 +800,14 @@ function personSheet(group, p, after) {
     catch (e) { toast(e.message); }
   };
   $('#sheet [data-act=remove]').onclick = async () => {
-    if (!confirm(`Remove ${p.name} from “${group.title}”?`)) return;
-    try { await api(`/api/groups/${encodeURIComponent(group.id)}/members/${encodeURIComponent(p.id)}`, { method: 'DELETE' }); $('#sheet').hidden = true; toast(`${p.name} removed`); after?.(); }
+    const last = group.members.length <= 2;
+    if (!confirm(last ? `Remove ${p.name}? A group needs at least 2 people, so “${group.title}” will be dissolved and its messages deleted.` : `Remove ${p.name} from “${group.title}”?`)) return;
+    try {
+      const r = await api(`/api/groups/${encodeURIComponent(group.id)}/members/${encodeURIComponent(p.id)}`, { method: 'DELETE' });
+      $('#sheet').hidden = true;
+      if (r.dissolved) { invalidate(); toast('Group dissolved'); window.fwGo('#/chats', { replace: true }); return; }
+      toast(`${p.name} removed`); after?.();
+    }
     catch (e) { toast(e.message); }
   };
 }
@@ -829,8 +856,9 @@ function groupMenu(group, after) {
   $('#sheet [data-act=add]').onclick = () => addPeopleSheet(group, after);
   $('#sheet [data-act=leave]').onclick = async () => {
     const heir = group.isOwner && group.members.find((m) => m.status !== 'self');
-    if (!confirm(`Leave “${group.title}”? You can be added back by a member.${heir ? ' Ownership passes to the person who has been in the group longest — or make someone owner first.' : ''}`)) return;
-    try { await api(`/api/groups/${encodeURIComponent(group.id)}/leave`, { method: 'POST' }); invalidate(); $('#sheet').hidden = true; toast('You left the group'); window.fwGo('#/chats', { replace: true }); }
+    const last = group.members.length <= 2;
+    if (!confirm(last ? `Leave “${group.title}”? A group needs at least 2 people, so it will be dissolved and its messages deleted.` : `Leave “${group.title}”? You can be added back by a member.${heir ? ' Ownership passes to the person who has been in the group longest — or make someone owner first.' : ''}`)) return;
+    try { const r = await api(`/api/groups/${encodeURIComponent(group.id)}/leave`, { method: 'POST' }); invalidate(); $('#sheet').hidden = true; toast(r.dissolved ? 'Group dissolved' : 'You left the group'); window.fwGo('#/chats', { replace: true }); }
     catch (e) { toast(e.message); }
   };
 }
