@@ -192,3 +192,38 @@ test('migration: existing shares become chat messages', async () => {
   assert.deepEqual(msgs.map((m) => [m.pair, m.from_user, m.to_user, m.kind, m.product_id]), [['u:a|u:b', 'u:b', 'u:a', 'product', 'p1'], ['u:a|u:b', 'u:b', 'u:a', 'product', 'p2']]);
   assert.equal(db.prepare('SELECT read_at FROM chat_reads WHERE user_id = ?').get('u:a').read_at, '2026-12-01T00:00:00Z');
 });
+
+test('recommend a friend: card in the chat, add from the card, suggestion, rules', async () => {
+  const { person, befriend, env } = setup();
+  const a = await person('Ann'), b = await person('Ben'), c = await person('Cat'), x = await person('Xia');
+  await befriend(a, b);
+  await befriend(a, c);
+  await x.call('/api/social');
+  // Only friends can be recommended, and not to themselves.
+  assert.equal((await a.call(`/api/chats/${b.id}`, { contact_id: x.id })).status, 400);
+  assert.equal((await a.call(`/api/chats/${b.id}`, { contact_id: b.id })).status, 400);
+  const m = (await a.call(`/api/chats/${b.id}`, { contact_id: c.id, text: 'She finds the best deals' })).message;
+  assert.equal(m.kind, 'contact');
+  assert.equal(m.contact.name, 'Cat');
+  assert.match((await b.call('/api/chats')).chats[0].last.text, /^Recommended: Cat/);
+  const seen = (await b.call(`/api/chats/${a.id}`)).messages[0];
+  assert.equal(seen.contact.status, 'none');
+  assert.equal(seen.text, 'She finds the best deals');
+  // Ben sees Cat in People you may know, recommended by Ann.
+  const pymk = (await b.call('/api/friends/suggestions')).people;
+  assert.equal(pymk[0].id, c.id);
+  assert.equal(pymk[0].introducedBy, 'Ann');
+  // Only the person it was sent to can use the card.
+  assert.equal((await a.call(`/api/chat-messages/${m.id}/add-contact`, {})).status, 404);
+  env.DB.raw.prepare('DELETE FROM notifications').run();
+  assert.equal((await b.call(`/api/chat-messages/${m.id}/add-contact`, {})).status, 'requested');
+  const n = env.DB.raw.prepare("SELECT user_id, title, body FROM notifications WHERE kind = 'friend_request'").all();
+  assert.equal(n.length, 1);
+  assert.equal(n[0].user_id, c.id);
+  assert.match(n[0].body, /Ann recommended you/);
+  assert.equal((await b.call(`/api/chats/${a.id}`)).messages[0].contact.status, 'requested');
+  // Recommend to several at once from the friends page.
+  await befriend(a, x);
+  const r = await a.call(`/api/friends/${x.id}/recommend`, { to: [b.id, c.id, x.id] });
+  assert.equal(r.sent, 2);
+});

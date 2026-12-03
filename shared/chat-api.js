@@ -7,6 +7,8 @@
 //   - Chat pushes are spaced out (one per chat every few minutes while unread) and never count against deal alerts.
 //   - Anyone can report a message or a person; Admin → Chat reports.
 //   - People you may know: who opened your share links (and whose you opened), then friends of friends.
+//   - Recommend a friend: send one friend's card to another friend; they can add them (still needs acceptance).
+//     The person recommended is told who recommended them to whom.
 const PAGE = 50;
 const TEXT_MAX = 500;
 const RATE_PER_MIN = 30;
@@ -68,12 +70,29 @@ export function registerChatRoutes(d) {
     return out;
   }
 
+  /** The people on contact cards, with where the viewer stands with each. */
+  async function contacts(env, me, ids) {
+    ids = [...new Set(ids.filter(Boolean))];
+    const out = new Map();
+    for (const id of ids) {
+      const u = await env.DB.prepare('SELECT id, name, handle FROM users WHERE id = ?').bind(id).first();
+      if (!u) continue;
+      const f = id === me ? null : await env.DB.prepare('SELECT status, requested_by, blocked_by FROM friendships WHERE pair = ?').bind(pairOf(me, id)).first();
+      const status = id === me ? 'self' : !f ? 'none' : f.status === 'accepted' ? 'friends' : f.status === 'blocked' ? (f.blocked_by === me ? 'you_blocked' : 'none')
+        : f.requested_by === me ? 'requested' : 'they_requested';
+      out.set(id, { id: u.id, name: u.name, handle: u.handle, status });
+    }
+    return out;
+  }
+
   async function messagesOut(env, me, rows) {
     const prods = await products(env, rows.map((r) => r.product_id));
     const reacts = await reactionsFor(env, rows.map((r) => r.id));
+    const people = await contacts(env, me, rows.filter((r) => !r.deleted_at).map((r) => r.contact_id));
     return rows.map((r) => {
       const rs = reacts.get(r.id) || [];
       return {
+        ...(r.contact_id && !r.deleted_at && people.has(r.contact_id) ? { contact: people.get(r.contact_id) } : {}),
         id: r.id, kind: r.kind, mine: r.from_user === me, text: r.deleted_at ? null : r.body, deleted: !!r.deleted_at,
         createdAt: r.created_at, replyTo: r.reply_to || null,
         ...(r.product_id && !r.deleted_at ? prods.get(r.product_id) || {} : {}),
@@ -85,6 +104,7 @@ export function registerChatRoutes(d) {
   const preview = (m, me, names) => {
     if (m.deleted_at) return 'Message deleted';
     if (m.kind === 'product') return `${m.from_user === me ? 'You shared' : 'Shared'}: ${m.pname || 'a product'}`;
+    if (m.kind === 'contact') return `${m.from_user === me ? 'You recommended' : 'Recommended'}: ${m.cname || 'a friend'}`;
     if (m.kind === 'added') return m.from_user === me ? `You added ${m.pname || 'their find'} to your list` : `${names.get(m.from_user) || 'They'} added your find to their list`;
     return (m.from_user === me ? 'You: ' : '') + (m.body || '');
   };
@@ -101,7 +121,7 @@ export function registerChatRoutes(d) {
     const friends = (await env.DB.prepare(`SELECT f.pair, u.id, u.name, u.handle, f.updated_at FROM friendships f
         JOIN users u ON u.id = CASE WHEN f.a = ? THEN f.b ELSE f.a END
         WHERE f.status = 'accepted' AND (f.a = ? OR f.b = ?)`).bind(me, me, me).all()).results;
-    const last = new Map((await env.DB.prepare(`SELECT m.*, p.name AS pname FROM chat_messages m LEFT JOIN retailer_product p ON p.id = m.product_id
+    const last = new Map((await env.DB.prepare(`SELECT m.*, p.name AS pname, cu.name AS cname FROM chat_messages m LEFT JOIN retailer_product p ON p.id = m.product_id LEFT JOIN users cu ON cu.id = m.contact_id
         WHERE (m.from_user = ? OR m.to_user = ?) AND m.created_at = (SELECT MAX(x.created_at) FROM chat_messages x WHERE x.pair = m.pair)`).bind(me, me).all()).results.map((m) => [m.pair, m]));
     const unread = new Map((await env.DB.prepare(`SELECT m.pair, COUNT(*) AS n FROM chat_messages m LEFT JOIN chat_reads r ON r.user_id = ? AND r.pair = m.pair
         WHERE m.to_user = ? AND m.deleted_at IS NULL AND m.created_at > COALESCE(r.read_at, '') GROUP BY m.pair`).bind(me, me).all()).results.map((r) => [r.pair, r.n]));
@@ -171,6 +191,7 @@ export function registerChatRoutes(d) {
     const { pair, friend } = await friendOf(env, me.id, params.id);
     const b = await body(request);
     const text = String(b.text || '').replace(/\s+$/g, '').replace(/^\s+/, '').slice(0, TEXT_MAX) || null;
+    if (b.contact_id) return recommend(env, me, pair, friend, String(b.contact_id), text);
     let product = null;
     if (b.product_id) {
       product = await env.DB.prepare('SELECT id, name FROM retailer_product WHERE id = ?').bind(String(b.product_id)).first();
@@ -192,6 +213,53 @@ export function registerChatRoutes(d) {
     await pushChat(env, friend.id, pair, me.name, product ? `Shared ${product.name}${text ? `: “${text}”` : ''}` : text, me.id);
     const [msg] = await messagesOut(env, me.id, [{ id, pair, from_user: me.id, to_user: friend.id, kind: product ? 'product' : 'text', body: text, product_id: product?.id || null, created_at: at }]);
     return json({ ok: true, message: msg });
+  });
+
+  /** Recommend my friend `contactId` to `friend` (both must be my friends; not to themselves). */
+  async function recommend(env, me, pair, friend, contactId, text) {
+    if (contactId === friend.id) throw new HttpError(400, 'Choose someone else to recommend');
+    const c = await env.DB.prepare("SELECT u.id, u.name FROM friendships f JOIN users u ON u.id = ? WHERE f.pair = ? AND f.status = 'accepted'").bind(contactId, pairOf(me.id, contactId)).first();
+    if (!c) throw new HttpError(400, 'You can only recommend your friends');
+    await rateCheck(env, me.id);
+    const id = uid(), at = nowIso();
+    await env.DB.prepare("INSERT INTO chat_messages (id, pair, from_user, to_user, kind, body, contact_id, created_at) VALUES (?, ?, ?, ?, 'contact', ?, ?, ?)")
+      .bind(id, pair, me.id, friend.id, text, c.id, at).run();
+    await env.DB.prepare(`INSERT INTO chat_reads (user_id, pair, read_at) VALUES (?, ?, ?) ON CONFLICT(user_id, pair) DO UPDATE SET read_at = excluded.read_at`).bind(me.id, pair, at).run();
+    await pushChat(env, friend.id, pair, me.name, `Recommended a friend: ${c.name}`, me.id);
+    const [msg] = await messagesOut(env, me.id, [{ id, pair, from_user: me.id, to_user: friend.id, kind: 'contact', body: text, contact_id: c.id, created_at: at }]);
+    return json({ ok: true, message: msg });
+  }
+  /** Recommend one friend to several friends at once (Me → Friends → Manage → Recommend). */
+  route('POST', '/api/friends/:id/recommend', async ({ env, user, params, request }) => {
+    const me = await ensureSocial(env, user);
+    const b = await body(request);
+    const to = [...new Set((Array.isArray(b.to) ? b.to : []).map(String))].filter((t) => t !== params.id).slice(0, 30);
+    if (!to.length) throw new HttpError(400, 'Choose at least one friend');
+    const text = String(b.text || '').trim().slice(0, TEXT_MAX) || null;
+    let sent = 0;
+    for (const t of to) {
+      let f;
+      try { f = await friendOf(env, me.id, t); } catch { continue; }
+      await recommend(env, me, f.pair, f.friend, params.id, text);
+      sent++;
+    }
+    if (!sent) throw new HttpError(400, 'You can only send to friends');
+    return json({ ok: true, sent });
+  });
+  /** On a recommendation card: ask that person to be friends. They are told who recommended them. */
+  route('POST', '/api/chat-messages/:id/add-contact', async ({ env, user, params }) => {
+    const m = await env.DB.prepare("SELECT * FROM chat_messages WHERE id = ? AND to_user = ? AND kind = 'contact' AND deleted_at IS NULL").bind(params.id, user.id).first();
+    if (!m) throw new HttpError(404, 'Not found');
+    const c = await env.DB.prepare('SELECT id, name, handle FROM users WHERE id = ?').bind(m.contact_id).first();
+    if (!c) throw new HttpError(404, 'This person is no longer on Fair Whack');
+    const status = await d.requestFriend(env, user, c);
+    if (status === 'requested') {
+      const by = await env.DB.prepare('SELECT name FROM users WHERE id = ?').bind(m.from_user).first();
+      // requestFriend has just queued "<name> wants to be friends": say who recommended them (the device reads it after the wake-up).
+      await env.DB.prepare(`UPDATE notifications SET body = ? WHERE id = (SELECT id FROM notifications WHERE user_id = ? AND kind = 'friend_request' AND shown_at IS NULL ORDER BY created_at DESC LIMIT 1)`)
+        .bind(`${by?.name || 'A friend'} recommended you · Tap to accept or decline`, c.id).run();
+    }
+    return json({ ok: true, status });
   });
 
   /** React to a friend's message: like | want | bought, or null to take it back. */
@@ -270,6 +338,8 @@ export function registerChatRoutes(d) {
         SELECT CASE WHEN fr.a IN (SELECT f FROM mine) THEN fr.b ELSE fr.a END AS cand, COUNT(*) AS n
         FROM friendships fr WHERE fr.status = 'accepted' AND (fr.a IN (SELECT f FROM mine) OR fr.b IN (SELECT f FROM mine)) GROUP BY cand`).bind(me).all()).results;
     for (const r of mutual) add(r.cand, (c) => { c.mutual = r.n; });
+    for (const r of (await env.DB.prepare(`SELECT m.contact_id, u.name FROM chat_messages m JOIN users u ON u.id = m.from_user
+        WHERE m.to_user = ? AND m.kind = 'contact' AND m.deleted_at IS NULL ORDER BY m.created_at DESC`).bind(me).all()).results) add(r.contact_id, (c) => { c.introducedBy = c.introducedBy || r.name; });
     const ids = [...cand.keys()];
     if (!ids.length) return json({ people: [] });
     const users = new Map();
@@ -278,7 +348,7 @@ export function registerChatRoutes(d) {
       for (const u of (await env.DB.prepare(`SELECT id, name, handle, is_design FROM users WHERE id IN (${chunk.map(() => '?').join(',')})`).bind(...chunk).all()).results) if (!u.is_design) users.set(u.id, u);
     }
     const people = [...cand.values()].filter((c) => users.has(c.id))
-      .map((c) => ({ id: c.id, name: users.get(c.id).name, handle: users.get(c.id).handle, mutual: c.mutual, openedMine: c.openedMine, openedTheirs: c.openedTheirs, score: (c.openedMine ? 100 : 0) + (c.openedTheirs ? 60 : 0) + c.mutual * 10 }))
+      .map((c) => ({ id: c.id, name: users.get(c.id).name, handle: users.get(c.id).handle, mutual: c.mutual, openedMine: c.openedMine, openedTheirs: c.openedTheirs, introducedBy: c.introducedBy || null, score: (c.introducedBy ? 150 : 0) + (c.openedMine ? 100 : 0) + (c.openedTheirs ? 60 : 0) + c.mutual * 10 }))
       .sort((a, b) => b.score - a.score || a.name.localeCompare(b.name)).slice(0, 12)
       .map(({ score, ...p }) => p);
     return json({ people });

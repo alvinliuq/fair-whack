@@ -1385,3 +1385,7 @@ body.on-chat { padding-bottom: calc(72px + var(--safe-b)); }
 .r.report.done { opacity: .55; }
 .r.report .n > * { display: block; }
 .chat-log #msgs { display: flex; flex-direction: column; }
+.contact-card { display: flex; gap: 12px; align-items: center; background: var(--mist); border-radius: 12px; padding: 10px; }
+.contact-card .n { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.contact-st { margin-top: 8px; text-align: center; font-size: 13px; font-weight: 600; color: var(--ink-3); }
+a.chat-add { text-align: center; text-decoration: none; }

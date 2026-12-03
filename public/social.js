@@ -112,9 +112,12 @@ export async function friendsPage() {
 function manageSheet(id, name, done) {
   const { sheet, esc, api, toast } = ctx;
   sheet(`<h3>${esc(name)}</h3><div class="card menu">
+      <a href="#/chat/${encodeURIComponent(id)}"><span class="ic">💬</span><span>Chat<span class="sub">Messages and shared products</span></span></a>
+      <button data-act="recommend"><span class="ic">🤝</span><span>Recommend to a friend<span class="sub">Send ${esc(name)}'s card to other friends</span></span></button>
       <button data-act="remove"><span class="ic">➖</span><span>Remove friend<span class="sub">You can add each other again later</span></span></button>
       <button data-act="block"><span class="ic">⛔</span><span>Block<span class="sub">They can't send you requests or products</span></span></button></div>`);
   document.querySelectorAll('#sheet [data-act]').forEach((b) => (b.onclick = async () => {
+    if (b.dataset.act === 'recommend') { recommendSheet({ id, name }); return; }
     try {
       if (b.dataset.act === 'remove') await api(`/api/friends/${encodeURIComponent(id)}`, { method: 'DELETE' });
       else await api(`/api/friends/${encodeURIComponent(id)}/block`, { method: 'POST' });
@@ -365,7 +368,7 @@ async function suggestions(el, changed) {
   if (!el) return;
   const d = await api('/api/friends/suggestions').catch(() => ({ people: [] }));
   if (!d.people.length || !el.isConnected) { el.innerHTML = ''; return; }
-  const why = (p) => (p.openedMine ? 'Opened a deal you shared' : p.openedTheirs ? 'Shared a deal you opened' : `${p.mutual} mutual friend${p.mutual === 1 ? '' : 's'}`);
+  const why = (p) => (p.introducedBy ? `Recommended by ${p.introducedBy}` : p.openedMine ? 'Opened a deal you shared' : p.openedTheirs ? 'Shared a deal you opened' : `${p.mutual} mutual friend${p.mutual === 1 ? '' : 's'}`);
   el.innerHTML = `<div class="sec-head"><h2>People you may know</h2></div>
     <div class="rail pymk" tabindex="0" aria-label="People you may know, swipe for more">${d.people.map((p) => `<div class="pymk-card" data-id="${esc(p.id)}">
       <button class="x" data-hide="${esc(p.id)}" aria-label="Not now">✕</button>
@@ -479,7 +482,13 @@ export async function chatPage(friendId) {
     btn.disabled = true;
     try { await send({ text }); ta.value = ''; grow(); } catch (err) { toast(err.message); } finally { btn.disabled = false; ta.focus(); }
   };
-  $('#pick').onclick = () => pickFromList(friend, (p, note) => send({ product_id: p.id, text: note }));
+  $('#pick').onclick = () => {
+    ctx.sheet(`<div class="card menu">
+      <button data-act="prod"><span class="ic">🛒</span><span>Share a product<span class="sub">From My List</span></span></button>
+      <button data-act="friend"><span class="ic">🤝</span><span>Recommend a friend<span class="sub">Send ${esc(friend.name)} a friend's card</span></span></button></div>`);
+    $('#sheet [data-act=prod]').onclick = () => pickFromList(friend, (p, note) => send({ product_id: p.id, text: note }));
+    $('#sheet [data-act=friend]').onclick = () => pickFriend(friend, (c, note) => send({ contact_id: c, text: note }));
+  };
   $('.chat-menu').onclick = () => chatMenu(friend);
   $('#older')?.addEventListener('click', async (e) => {
     const first = [...msgs.values()].sort((a, b) => a.createdAt.localeCompare(b.createdAt))[0];
@@ -498,6 +507,19 @@ export async function chatPage(friendId) {
       const m = msgs.get(rb.dataset.msg);
       const emoji = m.reactions.mine === rb.dataset.react ? null : rb.dataset.react;
       try { await api(`/api/chat-messages/${encodeURIComponent(m.id)}/react`, { method: 'POST', body: { emoji } }); m.reactions.mine = emoji; draw(true); } catch (err) { toast(err.message); }
+      return;
+    }
+    const ab = e.target.closest('[data-addc]');
+    if (ab) {
+      e.preventDefault();
+      if (ab.disabled) return;
+      ab.disabled = true;
+      const m = msgs.get(ab.dataset.addc);
+      try {
+        const r = await api(`/api/chat-messages/${encodeURIComponent(m.id)}/add-contact`, { method: 'POST' });
+        m.contact.status = r.status; invalidate(); draw(true);
+        toast(r.status === 'friends' ? `You and ${m.contact.name} are now friends` : `Request sent to ${m.contact.name}`);
+      } catch (err) { toast(err.message); ab.disabled = false; }
       return;
     }
     const bub = e.target.closest('.bubble[data-msg]');
@@ -520,6 +542,20 @@ function bubble(m, friend) {
   if (m.kind === 'added') {
     const name = m.product?.name || 'your find';
     return `<div class="chat-note">💜 ${m.mine ? `You added ${esc(name)} to your list` : `${esc(friend.name)} added ${esc(name)} to their list`}</div>`;
+  }
+  if (m.kind === 'contact' && m.contact) {
+    const c = m.contact;
+    const act = m.mine ? '' : {
+      none: `<button type="button" class="chat-add" data-addc="${esc(m.id)}">＋ Add friend</button>`,
+      they_requested: `<button type="button" class="chat-add" data-addc="${esc(m.id)}">Accept friend request</button>`,
+      requested: '<div class="contact-st">Request sent · waiting for them to accept</div>',
+      friends: `<a class="chat-add on" href="#/chat/${encodeURIComponent(c.id)}">✓ Friends · Chat</a>`,
+      self: '<div class="contact-st">This is you</div>',
+      you_blocked: '<div class="contact-st">You blocked this person</div>',
+    }[c.status] || '';
+    return `<div class="msg ${m.mine ? 'me' : 'them'}"><div class="bubble prod" data-msg="${esc(m.id)}"><span class="lbl small">${m.mine ? 'You recommended a friend' : 'Recommended a friend'}</span>
+      <div class="contact-card"><span class="avatar big">${esc(initials(c.name))}</span><span class="n"><b>${esc(c.name)}</b><span class="small muted">User ID: ${esc(c.handle || '')}</span></span></div>
+      ${m.text ? `<div class="note">${esc(m.text)}</div>` : ''}${act}</div></div>`;
   }
   if (m.kind === 'product' && m.best) {
     const b = m.best, save = saveOf(b);
@@ -578,6 +614,51 @@ function reportSheet(friend, messageId) {
       $('#sheet').hidden = true; toast('Thanks — report sent');
       if (f.block.checked) window.fwGo('#/chats', { replace: true });
     } catch (err) { toast(err.message); }
+  };
+}
+
+/** ＋ in the chat → Recommend a friend: pick one of my other friends. */
+async function pickFriend(friend, onPick) {
+  const { sheet, esc, toast } = ctx;
+  const s = await socialData(true).catch(() => null);
+  const others = (s?.friends || []).filter((f) => f.id !== friend.id);
+  sheet(`<h3>Recommend a friend to ${esc(friend.name)}</h3>
+    ${others.length ? `<input id="pf-note" maxlength="200" placeholder="Add a note (optional)" style="width:100%;margin:0 0 8px">
+      <div class="card list-rows pick-list">${others.map((f) => `<button type="button" class="r pick" data-cid="${esc(f.id)}"><span class="avatar">${esc(initials(f.name))}</span><span class="n"><b>${esc(f.name)}</b><span class="small muted">User ID: ${esc(f.handle || '')}</span></span><span class="go">Send</span></button>`).join('')}</div>
+      <p class="small muted" style="margin:8px 0 0">${esc(friend.name)} can send them a friend request; they still decide. They'll see you recommended them.</p>`
+      : '<div class="empty" style="margin:0"><b>No other friends yet</b>Add more friends to recommend them.</div>'}`);
+  $('#sheet .pick-list')?.addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-cid]');
+    if (!b || b.disabled) return;
+    b.disabled = true;
+    try { await onPick(b.dataset.cid, $('#pf-note')?.value || ''); $('#sheet').hidden = true; } catch (err) { toast(err.message); b.disabled = false; }
+  });
+}
+
+/** Friends → Manage → Recommend to a friend: send this friend's card to several friends. */
+async function recommendSheet(person) {
+  const { sheet, esc, api, toast } = ctx;
+  const s = await socialData(true).catch(() => null);
+  const others = (s?.friends || []).filter((f) => f.id !== person.id);
+  sheet(`<h3>Recommend ${esc(person.name)}</h3>
+    ${others.length ? `<form id="rec-f"><div class="card list-rows friends-pick">${others.map((f) => `<label class="r friend"><span class="avatar">${esc(initials(f.name))}</span><span class="n"><b>${esc(f.name)}</b><span class="small muted">User ID: ${esc(f.handle || '')}</span></span><input type="checkbox" name="to" value="${esc(f.id)}"></label>`).join('')}</div>
+      <input name="note" maxlength="200" placeholder="Add a note (optional)" style="width:100%;margin:8px 0">
+      <button class="btn" style="width:100%">Send ${esc(person.name)}'s card</button>
+      <p class="small muted" style="margin:8px 0 0">It arrives in your chat with each friend. They can send ${esc(person.name)} a friend request; ${esc(person.name)} still decides.</p></form>`
+      : '<div class="empty" style="margin:0"><b>No other friends yet</b>Add more friends to recommend them.</div>'}`);
+  const f = $('#rec-f');
+  if (f) f.onsubmit = async (e) => {
+    e.preventDefault();
+    const to = [...f.querySelectorAll('input[name=to]:checked')].map((x) => x.value);
+    if (!to.length) { toast('Choose at least one friend'); return; }
+    const btn = f.querySelector('button');
+    if (btn.disabled) return;
+    btn.disabled = true;
+    try {
+      const r = await api(`/api/friends/${encodeURIComponent(person.id)}/recommend`, { method: 'POST', body: { to, text: f.note.value } });
+      btn.textContent = r.sent === 1 ? 'Sent ✓' : `Sent to ${r.sent} friends ✓`;
+      setTimeout(() => { $('#sheet').hidden = true; }, 900);
+    } catch (err) { toast(err.message); btn.disabled = false; }
   };
 }
 
