@@ -53,12 +53,12 @@ export async function meSheet() {
 
 const initials = (n) => String(n || '?').split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
 
-/** Friend requests + unread chat messages (shared products included): the dot on the Me button. */
+/** Unread chat messages (shared products included) badge the Chats button; friend requests badge the Me button. */
 export async function refreshBadge() {
   const s = await socialData(true).catch(() => null);
-  const n = s ? s.incoming.length + (s.unreadChats ?? s.unseenShares) : 0;
-  const b = $('#me-btn');
-  if (b) { b.dataset.count = n ? String(n) : ''; b.setAttribute('aria-label', n ? `Me, ${n} new` : 'Me'); }
+  const set = (id, n, label) => { const b = $(id); if (b) { b.dataset.count = n ? String(n) : ''; b.setAttribute('aria-label', n ? `${label}, ${n} new` : label); } };
+  set('#chat-btn', s ? (s.unreadChats ?? s.unseenShares ?? 0) : 0, 'Chats');
+  set('#me-btn', s ? s.incoming.length : 0, 'Me');
   return s;
 }
 
