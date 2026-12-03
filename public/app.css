@@ -1410,3 +1410,6 @@ a.chat-add { text-align: center; text-decoration: none; }
 .grp-notice .txt { flex: 1; min-width: 0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .grp-notice.empty { background: none; border-style: dashed; border-color: var(--line); color: var(--ink-3); }
 .owner-tag { display: inline-block; vertical-align: 1px; font-size: 10.5px; font-weight: 800; color: #8A5A00; background: #FFF1C2; border-radius: 6px; padding: 1px 6px; margin-left: 4px; }
+.chat-head .chat-addp { padding: 6px; color: var(--grape); display: grid; place-items: center; }
+.chat-head .chat-addp svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+.friends-pick .r.fixed { opacity: .7; }

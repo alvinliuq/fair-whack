@@ -427,6 +427,7 @@ export async function chatPage(friendId) {
   const msgs = new Map(d.messages.map((m) => [m.id, m]));
   let lastAt = d.now, theirReadAt = d.theirReadAt, more = d.more;
   app.innerHTML = `<div class="chat-head"><span class="avatar">${esc(initials(friend.name))}</span><div class="t"><b>${esc(friend.name)}</b><span class="small muted">User ID: ${esc(friend.handle || '')}</span></div>
+      <button class="linkbtn chat-addp" aria-label="Add people to start a group chat"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="4"/><path d="M2 21c0-4 3-6.5 7-6.5s7 2.5 7 6.5"/><path d="M19 8v6M16 11h6"/></svg></button>
       <button class="linkbtn chat-menu" aria-label="More options">•••</button></div>
     <div class="chat-log" id="log" aria-live="polite">${more ? '<button class="linkbtn small older" id="older">Show earlier messages</button>' : ''}<div id="msgs"></div></div>
     <form class="chat-compose" id="compose">
@@ -496,6 +497,7 @@ export async function chatPage(friendId) {
     $('#sheet [data-act=friend]').onclick = () => pickFriend(friend, (c, note) => send({ contact_id: c, text: note }));
   };
   $('.chat-menu').onclick = () => chatMenu(friend);
+  $('.chat-addp').onclick = () => newGroupSheet(friend);
   $('#older')?.addEventListener('click', async (e) => {
     const first = [...msgs.values()].sort((a, b) => a.createdAt.localeCompare(b.createdAt))[0];
     const r = await api(`/api/chats/${encodeURIComponent(friendId)}?before=${encodeURIComponent(first.createdAt)}`).catch((err) => { toast(err.message); return null; });
@@ -557,29 +559,36 @@ async function befriendMember(gid, person, after) {
   } catch (e) { toast(e.message); }
 }
 
-/** Chats → ＋ New group. */
-async function newGroupSheet() {
+/**
+ * Chats → ＋ New group, or (with `withFriend`) the add-people button in a 1:1 chat: that friend is already in,
+ * pick at least one more. The 1:1 chat stays as it is; the group is a new chat. More people can be added later.
+ */
+async function newGroupSheet(withFriend) {
   const { sheet, esc, api, toast } = ctx;
   const s = await socialData(true).catch(() => null);
-  const friends = s?.friends || [];
-  sheet(`<h3>New group</h3>
-    ${friends.length >= 2 ? `<form id="ng-f">
+  const friends = (s?.friends || []).filter((f) => !withFriend || f.id !== withFriend.id);
+  const need = withFriend ? 1 : 2;
+  const row = (f, fixed) => `<label class="r friend ${fixed ? 'fixed' : ''}"><span class="avatar">${esc(initials(f.name))}</span><span class="n"><b>${esc(f.name)}</b><span class="small muted">${fixed ? 'In this chat' : `User ID: ${esc(f.handle || '')}`}</span></span><input type="checkbox" ${fixed ? 'checked disabled' : `name="to" value="${esc(f.id)}"`}></label>`;
+  sheet(`<h3>${withFriend ? `Add people to a group with ${esc(withFriend.name)}` : 'New group'}</h3>
+    ${friends.length >= need ? `<form id="ng-f">
       <input name="name" maxlength="40" placeholder="Group name (optional)" style="width:100%;margin:0 0 8px">
-      <div class="card list-rows friends-pick">${friends.map((f) => `<label class="r friend"><span class="avatar">${esc(initials(f.name))}</span><span class="n"><b>${esc(f.name)}</b><span class="small muted">User ID: ${esc(f.handle || '')}</span></span><input type="checkbox" name="to" value="${esc(f.id)}"></label>`).join('')}</div>
-      <button class="btn" style="width:100%;margin-top:8px" disabled>Choose at least 2 friends</button>
+      <div class="card list-rows friends-pick">${withFriend ? row(withFriend, true) : ''}${friends.map((f) => row(f)).join('')}</div>
+      <button class="btn" style="width:100%;margin-top:8px" disabled>${withFriend ? 'Choose at least 1 more friend' : 'Choose at least 2 friends'}</button>
+      ${withFriend ? `<p class="small muted" style="margin:8px 0 0">This starts a new group chat. Your chat with ${esc(withFriend.name)} stays as it is. You can add more people to the group any time.</p>` : ''}
       <p class="small muted" style="margin:8px 0 0">Everyone in the group sees the messages and products shared there. Members who aren't friends yet can add each other from the group.</p></form>`
+      : withFriend ? `<div class="empty" style="margin:0"><b>No other friends yet</b>Add another friend to start a group with ${esc(withFriend.name)}. <a href="#/friends">Add friends</a></div>`
       : '<div class="empty" style="margin:0"><b>Add a couple of friends first</b>A group needs at least 2 of your friends. <a href="#/friends">Add friends</a></div>'}`);
   const f = $('#ng-f');
   if (!f) return;
   const btn = f.querySelector('button');
   f.addEventListener('change', () => {
-    const n = f.querySelectorAll('input[name=to]:checked').length;
+    const n = f.querySelectorAll('input[name=to]:checked').length + (withFriend ? 1 : 0);
     btn.disabled = n < 2;
-    btn.textContent = n < 2 ? 'Choose at least 2 friends' : `Start group with ${n} friends`;
+    btn.textContent = n < 2 ? (withFriend ? 'Choose at least 1 more friend' : 'Choose at least 2 friends') : `Start group with ${n} friends`;
   });
   f.onsubmit = async (e) => {
     e.preventDefault();
-    const members = [...f.querySelectorAll('input[name=to]:checked')].map((x) => x.value);
+    const members = [...(withFriend ? [withFriend.id] : []), ...[...f.querySelectorAll('input[name=to]:checked')].map((x) => x.value)];
     if (members.length < 2 || btn.dataset.busy) return;
     btn.dataset.busy = '1'; btn.disabled = true;
     try {
@@ -924,9 +933,11 @@ function messageMenu(m, friend, redraw) {
 function chatMenu(friend) {
   const { sheet, api, toast, esc } = ctx;
   sheet(`<h3>${esc(friend.name)}</h3><div class="card menu">
+    <button data-act="group"><span class="ic">➕</span><span>Add people<span class="sub">Start a group chat with ${esc(friend.name)} and other friends</span></span></button>
     <button data-act="report"><span class="ic">🚩</span><span>Report<span class="sub">Tell us about spam or anything not OK</span></span></button>
     <button data-act="block"><span class="ic">⛔</span><span>Block<span class="sub">Ends the chat. They can't message or add you</span></span></button></div>`);
   $('#sheet [data-act=report]').onclick = () => reportSheet(friend);
+  $('#sheet [data-act=group]').onclick = () => newGroupSheet(friend);
   $('#sheet [data-act=block]').onclick = async () => {
     if (!confirm(`Block ${friend.name}? The chat ends and they can't send you messages or requests.`)) return;
     try { await api(`/api/friends/${encodeURIComponent(friend.id)}/block`, { method: 'POST' }); invalidate(); $('#sheet').hidden = true; toast('Blocked'); window.fwGo('#/chats', { replace: true }); } catch (e) { toast(e.message); }
