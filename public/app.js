@@ -117,6 +117,30 @@ const SVG_EXT = '<svg class="ext" viewBox="0 0 24 24" aria-hidden="true"><path d
 const watchInner = (on) => on
   ? `${SVG_HEART}<span>On my list</span><span class="tick" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 12l5 5 9-10"/></svg></span>`
   : `${SVG_HEART}<span>Add to my list</span>`;
+/** Product page, second price box: unit price first (Per 100g / Per 1L / Per unit), else price per use, never both. */
+function secondFact(p) {
+  if (p.unit != null && p.unitBasis) return `<div class="fact"><b class="num">${money(p.unit)}</b><span>Per ${p.unitBasis === 'each' ? 'unit' : esc(p.unitBasis)}</span></div>`;
+  if (p.retailerUnit) return `<div class="fact"><b class="num">${esc(p.retailerUnit)}</b><span>Unit price</span></div>`;
+  if (p.perUse) return `<div class="fact"><b class="num">${money(p.perUse)}</b><span>Per use${p.uses ? ` · ${p.uses} uses` : ''}</span></div>`;
+  return '<div class="fact"><b class="num">—</b><span>Unit price</span></div>';
+}
+/** Product page "Where to buy" (design option D): this store and the same product at our other stores, each with a link to the store's website. */
+function whereToBuy(p, offers) {
+  const rows = offers?.length ? offers : [p];
+  if (!rows.some((o) => o.id === p.id)) rows.unshift(p);
+  const row = (o) => {
+    const cur = o.id === p.id;
+    const save = saveC(o) ? SAVE(o) : '';
+    const unsure = o.trusted === false ? `<span class="unsure">Not confirmed · ${o.verifyStatus === 'gone' ? 'taken off the store\'s website' : `checked ${ago(o.checkedAt)}`}</span>` : '';
+    const info = `<span class="ret ${o.retailer}">${RET[o.retailer]}</span>${cur && rows.length > 1 ? '<span class="wtb-here">This item</span>' : ''}${save || unsure ? `<span class="wtb-note">${save}${unsure}</span>` : ''}`;
+    return `<div class="wtb-row ${cur ? 'cur' : ''}">
+      ${cur ? `<div class="wtb-l">${info}</div>` : `<a class="wtb-l" href="#/p/${encodeURIComponent(o.id)}" aria-label="${RET[o.retailer]}: see this product in Fair Whack">${info}</a>`}
+      <div class="wtb-p"><b class="num" data-cents="${o.effective ?? ''}"${o.trusted === false ? ' data-unsure' : ''}>${money(o.effective)}${LP}</b>${unitText(o) ? `<span class="num">${esc(unitText(o))}</span>` : ''}</div>
+      ${o.url ? `<a class="wtb-go" href="${esc(o.url)}" target="_blank" rel="noopener noreferrer" aria-label="View at ${RET[o.retailer]} (opens their website)">View${SVG_EXT}</a>` : '<span class="wtb-go off"></span>'}
+    </div>`;
+  };
+  return `<h2>Where to buy</h2><div class="group wtb">${rows.map(row).join('')}</div>`;
+}
 async function loadSaved() {
   const { saved, twins = [], categories = [], groups = [] } = await api('/api/saved');
   state.listCats = categories; state.catGroups = groups;
@@ -1079,13 +1103,11 @@ views.product = async (q, id) => {
       <div class="hero">${thumb(p)}<div><span class="ret ${p.retailer}">${RET[p.retailer]}</span><h1>${esc(p.name)}</h1><div class="small muted">${esc(p.size || '')}${p.brand ? ` · ${esc(p.brand)}` : ''}</div>${badges(p, { stale: false })}</div></div>
       <div class="facts">
         <div class="fact"><b class="num" data-cents="${p.effective ?? ''}" data-self${p.trusted === false ? ' data-unsure' : ''}>${money(p.effective)}${LP}</b><span>${p.was ? `was ${money(p.was)}` : 'Current price'}${p.multibuy ? ` · ${esc(p.promoText)}` : ''}</span>${SAVE(p)}</div>
-        <div class="fact"><b class="num">${esc(unitText(p) || '—')}</b><span>Unit price</span></div>
-        ${p.perUse ? `<div class="fact"><b class="num">${money(p.perUse)}</b><span>Per use (${p.uses} uses)</span></div>` : ''}
-        ${p.low12 ? `<div class="fact"><b class="num">${money(p.low12)}</b><span>Lowest in ${p.historyWeeks || 12} weeks</span></div>` : ''}
+        ${secondFact(p)}
       </div>
       <p class="small ${p.trusted === false ? 'unsure-line' : 'muted'}" id="pchk">${p.verifyStatus === 'gone' ? `<b>No longer on ${RET[p.retailer]}'s website.</b>` : p.trusted === false ? `Not confirmed with ${RET[p.retailer]} since ${ago(p.checkedAt)} — this price may be out of date. Checking now…` : `✓ Checked ${ago(p.checkedAt)}.`} ${p.anomaly ? '<b>Unusual price change, being checked.</b>' : ''}</p>
-      <div class="pactions"><button type="button" class="btn pa-main ${on ? 'on' : ''}" id="watch" data-pid="${esc(p.id)}" aria-pressed="${on}">${watchInner(on)}</button><div class="pa-seg"><button type="button" id="share" aria-label="Share this deal">${SVG_SHARE}<span>Share</span></button>${p.url ? `<a href="${esc(p.url)}" target="_blank" rel="noopener noreferrer" aria-label="View at ${RET[p.retailer]} (opens their website)"><span class="ret ${p.retailer}" aria-hidden="true"></span><span class="nm">${RET[p.retailer]}</span>${SVG_EXT}</a>` : ''}</div></div>
-      ${d.offers.length > 1 ? `<h2>Same product, other store</h2><div class="group">${d.offers.map((o) => offerRow(o, false, true)).join('')}</div>` : ''}
+      <div class="pactions"><button type="button" class="btn pa-main ${on ? 'on' : ''}" id="watch" data-pid="${esc(p.id)}" aria-pressed="${on}">${watchInner(on)}</button><button type="button" class="pa-share" id="share" aria-label="Share this deal">${SVG_SHARE}<span>Share</span></button></div>
+      ${whereToBuy(p, d.offers)}
       <h2>Price history</h2>${priceHistory(d)}
       <div id="pweb"></div>
       ${d.sizes.length ? `<h2>Other sizes</h2><div class="group">${d.sizes.map((o) => `<a class="offer" href="#/p/${encodeURIComponent(o.id)}"><div class="l"><span class="ret ${o.retailer}">${RET[o.retailer]}</span><span class="small">${esc(o.size || o.name)}</span></div><div class="p num">${money(o.effective)}</div><div></div><div class="u num">${esc(unitText(o))}</div></a>`).join('')}</div>` : ''}

@@ -1286,21 +1286,27 @@ body.on-store .grid .tile .foot .unit { display: none; }
 .home-search #sf .sb-field input { height: 42px; border-radius: 21px; }
 .home-search #sf #sb-photo, .home-search #sf #sb-scan { top: 3px; }
 
-/* ---------- product page actions (option C) ---------- */
-.pactions { display: flex; flex-direction: column; gap: 8px; margin: 12px 0; }
-.btn.pa-main { width: 100%; min-height: 52px; font-size: 16px; gap: 10px; border-radius: var(--r); }
+/* ---------- product page actions + where to buy (option D) ---------- */
+.pactions { display: flex; gap: 8px; margin: 12px 0; }
+.btn.pa-main { flex: 1; min-width: 0; min-height: 52px; font-size: 16px; gap: 10px; border-radius: var(--r); }
 .btn.pa-main svg.h { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; }
 .btn.pa-main.on { background: var(--card); color: var(--pine-2); box-shadow: inset 0 0 0 2px var(--pine); }
 .btn.pa-main.on svg.h { fill: currentColor; }
 .pa-main .tick { width: 20px; height: 20px; border-radius: 50%; background: var(--ticket); display: inline-grid; place-items: center; }
 .pa-main .tick svg { width: 12px; height: 12px; fill: none; stroke: var(--ink); stroke-width: 3.5; stroke-linecap: round; stroke-linejoin: round; }
-.pa-seg { display: flex; background: var(--card); border-radius: var(--r); box-shadow: var(--shadow); overflow: hidden; }
-.pa-seg > * { flex: 1 1 0; min-width: 0; min-height: 48px; display: flex; align-items: center; justify-content: center; gap: 8px; padding: 0 10px; border: 0; background: none; font: inherit; font-size: 15px; font-weight: 700; color: var(--pine-2); text-decoration: none; cursor: pointer; }
-.pa-seg > * + * { border-left: 1px solid var(--line); }
-.pa-seg > *:active { background: #F1EDFB; }
-.pa-seg a { color: var(--ink); }
-.pa-seg svg { flex: none; width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-.pa-seg svg.ext { width: 15px; height: 15px; stroke: var(--pine-2); stroke-width: 2.5; }
-.pa-seg .ret { gap: 0; }
-.pa-seg .ret::before { width: 10px; height: 10px; }
-.pa-seg .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pa-share { flex: none; display: inline-flex; align-items: center; gap: 7px; padding: 0 16px; min-height: 52px; border: 0; border-radius: var(--r); background: var(--card); box-shadow: var(--shadow); font: inherit; font-size: 15px; font-weight: 700; color: var(--pine-2); cursor: pointer; }
+.pa-share:active { background: #F1EDFB; }
+.pa-share svg, .wtb svg.ext { flex: none; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; }
+.pa-share svg { width: 20px; height: 20px; stroke-width: 2; }
+.wtb-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 12px; align-items: center; padding: 10px 6px 10px 12px; border-top: 1px solid var(--line); }
+.wtb-row:first-child { border-top: 0; }
+.wtb-row.cur { background: #FBFAFF; }
+.wtb-l { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; min-width: 0; text-decoration: none; color: var(--ink); }
+.wtb-here { font-size: 11px; font-weight: 700; color: var(--ink-3); }
+.wtb-note { display: flex; flex-direction: column; font-size: 12px; color: var(--ink-3); }
+.wtb-p { display: flex; flex-direction: column; align-items: flex-end; }
+.wtb-p b { font-size: 17px; font-weight: 800; display: flex; align-items: center; gap: 6px; }
+.wtb-p span { font-size: 12px; color: var(--ink-2); }
+.wtb-go { display: inline-flex; align-items: center; gap: 3px; min-height: 44px; padding: 0 8px; font-size: 14px; font-weight: 700; color: var(--pine-2); text-decoration: none; }
+.wtb-go.off { min-width: 30px; padding: 0; }
+.wtb svg.ext { width: 14px; height: 14px; stroke-width: 2.6; }
