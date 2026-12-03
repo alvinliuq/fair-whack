@@ -1556,3 +1556,12 @@ input, textarea, [contenteditable="true"] { -webkit-user-select: text; user-sele
 .lp .lp-msg { font-weight: 400; font-size: 15px; line-height: 1.38; }
 .lp .lp-msg .bubble { margin: 0; }
 .alone-note { font-size: 13px; line-height: 1.35; color: var(--ink-2); background: #fff; border: 1px dashed var(--line); border-radius: 12px; padding: 8px 10px; margin: 4px 0 6px; }
+
+/* Quoted message inside a reply: a clear card (like Teams) — white on my purple bubbles, light grey on white ones. */
+.bubble .quote { background: #F2F0F7; border: 1px solid #E3DFEE; border-left: 0; border-radius: 10px; padding: 8px 10px 8px 16px; margin: 0 0 8px; position: relative; color: #1B1530; }
+.bubble .quote::before { content: ''; position: absolute; left: 7px; top: 8px; bottom: 8px; width: 3px; border-radius: 2px; background: #A8A3B5; }
+.bubble .quote b { color: #6E6880; font-weight: 600; font-size: 12.5px; }
+.bubble .quote span { color: #1B1530; opacity: 1; font-size: 14px; line-height: 1.35; -webkit-line-clamp: 3; }
+.msg.me .bubble:not(.prod) .quote { background: #fff; border-color: rgba(255, 255, 255, .6); box-shadow: 0 1px 2px rgba(20, 10, 60, .12); }
+.msg.me .bubble:not(.prod) .quote b { color: #6E6880; }
+.bubble .quote.mine::before { background: var(--grape); }
