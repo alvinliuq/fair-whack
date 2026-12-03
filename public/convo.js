@@ -843,18 +843,27 @@ export async function infoPage(key) {
   if (!el) return;
   const owner = isGroup && g.isOwner;
   const { RET, money, thumb, ago } = ctx;
+  // Same row as My List: photo, name, store (+ special badge), who shared it and when; price, was price and saving
+  // on the right; the heart adds it to My List.
   const dealRow = (it) => {
     const b = it.best, save = ctx.soc.saveOf(b);
-    const row = `<a class="r deal" href="#/p/${enc(b.id)}">${thumb(b)}<span class="n"><b>${E(it.product.name)}</b>
-        <span class="small"><span class="ret ${b.retailer}">${RET[b.retailer] || b.retailer}</span> <b class="num">${money(b.effective)}</b>${save ? ` <span class="save-line num">Save ${money(save)}</span>` : ''}</span>
-        <span class="small muted">Shared by ${E(it.by)} · ${ago(it.at)}${it.stores > 1 ? ` · cheapest of ${it.stores} stores` : ''}</span></span></a>`;
     ctx.state.products?.set(b.id, b);
+    ctx.state.products?.set(it.product.id, it.product);
+    const badge = b.special ? (b.promoType === 'half_price' ? '<span class="badge b-half">½ PRICE</span>' : '<span class="badge b-promo">Special</span>') : '';
+    const row = `<div class="r item">
+      <a href="#/p/${enc(b.id)}" class="li-thumb" tabindex="-1" aria-hidden="true">${thumb(it.product.image ? it.product : b)}</a>
+      <a href="#/p/${enc(b.id)}" class="n" style="text-decoration:none"><div>${E(it.product.name)}</div>
+        <div class="small"><span class="ret ${b.retailer}">${RET[b.retailer] || b.retailer}</span> ${badge}</div>
+        <div class="vline">Shared by ${E(it.by)} · ${ago(it.at)}</div></a>
+      <div style="text-align:right"><div class="num" style="font-weight:800">${money(b.effective)}</div>${b.was && save ? `<div class="small muted num" style="text-decoration:line-through">${money(b.was)}</div>` : ''}${save ? `<div class="save-line num">Save ${money(save)}</div>` : ''}</div>
+      ${ctx.heart(b)}
+    </div>`;
     return owner ? `<div class="swipe" data-pid="${E(it.product.id)}" data-name="${E(it.product.name)}"><button type="button" class="swipe-del" tabindex="-1" aria-label="Remove ${E(it.product.name)}">${ctx.TRASH}</button>${row}</div>` : row;
   };
-  el.innerHTML = deals.items.length ? `<div class="card list-rows deals-list">${deals.items.map(dealRow).join('')}</div>
+  el.innerHTML = deals.items.length ? `<div class="card"><div class="list-rows" id="deals-rows">${deals.items.map(dealRow).join('')}</div></div>
       <p class="small muted" style="margin:6px 2px 0">${deals.items.length} product${deals.items.length === 1 ? '' : 's'} shared here · today's best price${owner ? ' · swipe left to remove one' : ''}</p>`
     : '<p class="small muted">Nothing shared here yet. Tap ＋ in the chat to share a product from My List.</p>';
-  if (owner && deals.items.length) ctx.bindSwipe($('.deals-list'), (w, close) => {
+  if (owner && deals.items.length) ctx.bindSwipe($('#deals-rows'), (w, close) => {
     let done = false;
     ctx.sheet(`<div class="confirm"><b>Remove this deal from the group?</b><span class="small muted">${E(w.dataset.name)} · It is deleted from the chat for everyone. Replies that quoted it will say it was removed by the group owner.</span>
       <div class="row"><button class="btn light" id="no" style="flex:1">Keep it</button><button class="btn danger-solid" id="yes" style="flex:1">Remove</button></div><div class="err" id="e"></div></div>`, (sh, closeSheet) => {
