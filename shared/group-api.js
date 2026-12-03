@@ -7,8 +7,9 @@
 //   - Only the owner sets the group notice (one line, pinned at the top of the chat; empty clears it).
 //   - The owner can hand ownership to another member and then loses the owner's rights. If the owner leaves, the
 //     member who has been in the group longest becomes owner.
-//   - Only the owner renames the group (empty name = shown as the members' names). Anyone can leave; the last one
-//     out deletes it.
+//   - Only the owner renames the group (empty name = shown as the members' names). Anyone can leave. A group with
+//     one person left stays, history and all; it is dissolved (messages deleted) when that last person leaves it or
+//     deletes it from their Chats.
 //   - The owner can dissolve the group: everyone is taken out and the messages are deleted. Each member keeps one row
 //     in Chats saying it was dissolved (or, for someone the owner removed, that they were removed) until they delete it.
 //   - "Owner approves new members" (set when starting the group, the owner can change it): people a member adds wait
@@ -270,7 +271,7 @@ export function registerGroupRoutes(d) {
     return json({ ok: true, added: added.length, pending: pending.map((p) => ({ name: p.name, stage: p.stage })) });
   });
 
-  /** Leave. The last one out deletes the group and its messages. */
+  /** Leave. The last one out dissolves the group: its messages are deleted. */
   route('POST', '/api/groups/:id/leave', async ({ env, user, params }) => {
     const g = await groupMember(env, params.id, user.id);
     await env.DB.batch([
@@ -278,8 +279,8 @@ export function registerGroupRoutes(d) {
       env.DB.prepare('DELETE FROM chat_reads WHERE user_id = ? AND pair = ?').bind(user.id, gpair(g.id)),
     ]);
     const next = await env.DB.prepare('SELECT u.id, u.name FROM chat_group_members m JOIN users u ON u.id = m.user_id WHERE m.group_id = ? ORDER BY m.joined_at, u.name LIMIT 1').bind(g.id).first();
-    if (!next) await deleteGroup(env, g.id);
-    else {
+    if (!next) { await dissolveEmpty(env, g.id); return json({ ok: true, dissolved: true }); }
+    {
       await addEvent(env, g.id, user.id, `${user.name} left the group`);
       if (g.owner_id === user.id) {
         await env.DB.prepare('UPDATE chat_groups SET owner_id = ? WHERE id = ?').bind(next.id, g.id).run();
@@ -344,6 +345,12 @@ export function registerGroupRoutes(d) {
     ]);
   }
   d.deleteGroup = deleteGroup;
+  /** The last person is gone: delete the group, and any "removed" rows other people still have for it. */
+  async function dissolveEmpty(env, id) {
+    await env.DB.prepare('DELETE FROM chat_group_gone WHERE group_id = ?').bind(id).run();
+    await deleteGroup(env, id);
+  }
+  d.dissolveEmpty = dissolveEmpty;
 
   /** Owner: dissolve the group. Everyone is taken out, the messages are deleted; each member keeps a "dissolved" row. */
   route('DELETE', '/api/groups/:id', async ({ env, user, params }) => {

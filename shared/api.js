@@ -2172,6 +2172,12 @@ function chatCleanup(db, id) {
     db.prepare('DELETE FROM chat_reads WHERE user_id = ?').bind(id),
     db.prepare('DELETE FROM chat_group_members WHERE user_id = ?').bind(id),
     db.prepare('DELETE FROM chat_group_invites WHERE user_id = ? OR invited_by = ?').bind(id, id),
+    // Groups nobody is left in are dissolved.
+    ...['DELETE FROM chat_reactions WHERE message_id IN (SELECT id FROM chat_messages WHERE pair IN (SELECT \'g:\' || id FROM empty))',
+      'DELETE FROM chat_messages WHERE pair IN (SELECT \'g:\' || id FROM empty)', 'DELETE FROM chat_reads WHERE pair IN (SELECT \'g:\' || id FROM empty)',
+      'DELETE FROM chat_group_invites WHERE group_id IN (SELECT id FROM empty)', 'DELETE FROM chat_group_gone WHERE group_id IN (SELECT id FROM empty)',
+      'DELETE FROM chat_groups WHERE id IN (SELECT id FROM empty)']
+      .map((q) => db.prepare(`WITH empty AS (SELECT g.id FROM chat_groups g WHERE NOT EXISTS (SELECT 1 FROM chat_group_members m WHERE m.group_id = g.id)) ${q}`)),
     db.prepare('DELETE FROM chat_group_gone WHERE user_id = ?').bind(id),
     db.prepare('DELETE FROM chat_hidden WHERE user_id = ?').bind(id),
     db.prepare('DELETE FROM share_link_views WHERE user_id = ? OR owner_id = ?').bind(id, id),

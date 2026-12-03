@@ -65,7 +65,7 @@ function renderList(d) {
   const q = ($('#chat-q')?.value || '').trim();
   const row = (c) => {
     const avatar = c.kind === 'group' ? `<span class="avatar grp ${c.gone ? 'gone' : ''}" aria-hidden="true">👥</span>` : `<span class="avatar">${E(soc.initials(c.title))}</span>`;
-    return `<div class="swipe" data-key="${E(c.key)}" data-kind="${c.kind}" data-gone="${c.gone || ''}" data-name="${E(c.title)}"><button type="button" class="swipe-del" tabindex="-1" aria-label="Delete chat with ${E(c.title)}">${ctx.TRASH}</button>
+    return `<div class="swipe" data-key="${E(c.key)}" data-kind="${c.kind}" data-gone="${c.gone || ''}" data-count="${c.group?.count ?? ''}" data-name="${E(c.title)}"><button type="button" class="swipe-del" tabindex="-1" aria-label="Delete chat with ${E(c.title)}">${ctx.TRASH}</button>
       <a class="r chat-row ${c.unread ? 'new' : ''} ${c.gone ? 'gone' : ''}" href="${hashOf(c.key)}" data-key="${E(c.key)}">${avatar}
         <span class="n"><span class="top"><b>${E(c.title)}</b>${c.pinned ? '<span class="pin" title="Pinned">📌</span>' : ''}${c.muted ? '<span class="mute" title="Muted">🔕</span>' : ''}${c.last ? `<span class="small muted">${ago(c.last.at)}</span>` : ''}</span>
           <span class="small ${c.unread ? '' : 'muted'} last">${c.last ? E(c.last.text) : 'Say hi, or share a find'}</span></span>
@@ -137,7 +137,7 @@ function rowMenu(c) {
     <button data-act="del" class="danger"><span class="ic">🗑️</span><span>Delete chat<span class="sub">${c.kind === 'group' ? 'Clears it for you. You stay in the group' : 'Clears it for you'}</span></span></button></div>`);
   $('#sheet [data-act=pin]').onclick = () => setPrefs(c.key, { pin: !c.pinned }, c.pinned ? 'Unpinned' : 'Pinned');
   $('#sheet [data-act=mute]').onclick = () => (c.muted ? setPrefs(c.key, { mute: null }, 'Unmuted') : muteSheet(c.key));
-  $('#sheet [data-act=del]').onclick = () => deleteChat({ key: c.key, kind: c.kind, gone: c.gone || '', name: c.title });
+  $('#sheet [data-act=del]').onclick = () => deleteChat({ key: c.key, kind: c.kind, gone: c.gone || '', name: c.title, count: c.group?.count });
 }
 
 async function setPrefs(key, body, msg, after) {
@@ -158,15 +158,16 @@ function muteSheet(key, after) {
 function deleteChat(ds, close, w) {
   const { sheet, api, toast } = ctx;
   const group = ds.kind === 'group', gone = ds.gone;
+  const alone = group && !gone && String(ds.count) === '1';
   let done = false;
-  sheet(`<div class="confirm"><b>${gone ? `Delete “${E(ds.name)}” from your chats?` : group ? `Delete the chat “${E(ds.name)}”?` : `Delete your chat with ${E(ds.name)}?`}</b>
-    <span class="small muted">${gone ? 'The group no longer exists for you.' : group ? 'Its messages are cleared for you and it leaves your Chats until someone writes again. You stay in the group.' : `All messages and shared products in this chat are deleted for you. It shows again if you or ${E(ds.name)} send something new.`}</span>
+  sheet(`<div class="confirm"><b>${gone ? `Delete “${E(ds.name)}” from your chats?` : alone ? `Delete “${E(ds.name)}” and dissolve the group?` : group ? `Delete the chat “${E(ds.name)}”?` : `Delete your chat with ${E(ds.name)}?`}</b>
+    <span class="small muted">${gone ? 'The group no longer exists for you.' : alone ? "You're the only one left in this group. Deleting it dissolves the group and deletes all its messages." : group ? 'Its messages are cleared for you and it leaves your Chats until someone writes again. You stay in the group.' : `All messages and shared products in this chat are deleted for you. It shows again if you or ${E(ds.name)} send something new.`}</span>
     <div class="row"><button class="btn light" id="no" style="flex:1">Cancel</button><button class="btn danger-solid" id="yes" style="flex:1">Delete</button></div><div class="err" id="e"></div></div>`, (sh, closeSheet) => {
     $('#no', sh).onclick = closeSheet;
     $('#yes', sh).onclick = async () => {
       try {
         await api(`/api/conv/${enc(ds.key)}`, { method: 'DELETE' });
-        done = true; closeSheet(); toast('Chat deleted'); convCache.delete(ds.key);
+        done = true; closeSheet(); toast(alone ? 'Group dissolved' : 'Chat deleted'); convCache.delete(ds.key);
         if (listCache) listCache.chats = listCache.chats.filter((c) => c.key !== ds.key);
         ctx.soc.invalidate(); ctx.soc.refreshBadge();
         if (location.hash.startsWith('#/chats')) { if (listCache) renderList(listCache); chatsPage(); } else window.fwGo('#/chats', { replace: true });
@@ -263,7 +264,7 @@ export async function convoPage(key) {
     if (!s) return;
     if (typing.length) { s.textContent = isGroup ? `${typing.join(', ')} ${typing.length === 1 ? 'is' : 'are'} typing…` : 'typing…'; s.classList.add('typing'); return; }
     s.classList.remove('typing');
-    s.textContent = isGroup ? `${conv.group.members.length} people${conv.muted ? ' · muted' : ''}` : `User ID: ${conv.friend.handle || ''}${conv.muted ? ' · muted' : ''}`;
+    s.textContent = isGroup ? `${conv.group.members.length === 1 ? 'Only you' : `${conv.group.members.length} people`}${conv.muted ? ' · muted' : ''}` : `User ID: ${conv.friend.handle || ''}${conv.muted ? ' · muted' : ''}`;
   };
   const top = () => {
     const el = $('#g-top');
@@ -271,6 +272,7 @@ export async function convoPage(key) {
     const g = conv.group;
     el.innerHTML = (g.notice ? `<button type="button" class="grp-notice" id="g-notice"><span aria-hidden="true">📌</span><span class="txt"><b>Notice</b> ${E(g.notice.text)}</span></button>`
       : g.isOwner ? '<button type="button" class="grp-notice empty" id="g-notice"><span aria-hidden="true">📌</span><span class="txt">Add a group notice</span></button>' : '')
+      + (g.members.length === 1 ? '<div class="alone-note">You\'re the only one left. Add people to keep the group going — if you leave it or delete it from Chats, the group is dissolved and its messages deleted.</div>' : '')
       + (g.isOwner && g.approvals?.length ? `<button type="button" class="g-approve" id="g-approve">👋 ${g.approvals.length} ${g.approvals.length === 1 ? 'person is' : 'people are'} waiting for your approval</button>` : '');
     $('#g-notice')?.addEventListener('click', () => (g.isOwner ? ctx.soc.noticeSheet(g, refreshFull) : ctx.sheet(`<h3>📌 Group notice</h3><p>${E(g.notice.text)}</p><p class="small muted">${g.notice.by ? `Posted by ${E(g.notice.by)}` : ''}</p>`)));
     $('#g-approve')?.addEventListener('click', () => approvalsSheet(conv, refreshFull));
@@ -351,7 +353,13 @@ export async function convoPage(key) {
       }
       if (fresh.some((m) => !m.mine)) after();
       save();
-    } catch { /* offline: next time */ }
+    } catch (e) {
+      // The group no longer exists (e.g. dissolved from another device): back to Chats.
+      if (isGroup && /not in this group/.test(e.message || '') && location.hash.split('?')[0] === hash) {
+        stopPoll(); convCache.delete(key); listCache = null; ctx.soc.invalidate();
+        toast('This group no longer exists'); window.fwGo('#/chats', { replace: true });
+      }
+    }
   };
   const refreshFull = () => tick(true);
   tick(true).then(after);
@@ -799,15 +807,16 @@ export async function infoPage(key) {
   act('rename', () => soc.renameSheet(g, reload));
   act('recommend', () => soc.recommendSheet(conv.friend));
   act('report', () => soc.reportSheet(conv.friend));
-  act('clear', () => deleteChat({ key, kind: conv.kind, gone: '', name: conv.title }));
+  act('clear', () => deleteChat({ key, kind: conv.kind, gone: '', name: conv.title, count: isGroup ? g.members.length : '' }));
   act('block', async () => {
     if (!confirm(`Block ${conv.title}? The chat ends and they can't send you messages or requests.`)) return;
     try { await api(`/api/friends/${enc(conv.friend.id)}/block`, { method: 'POST' }); soc.invalidate(); forget(key); listCache = null; toast('Blocked'); window.fwGo('#/chats', { replace: true }); } catch (e) { toast(e.message); }
   });
   act('leave', async () => {
     const heir = g.isOwner && g.members.some((m) => m.status !== 'self');
-    if (!confirm(`Leave “${g.title}”? You can be added back by a member.${heir ? ' Ownership passes to the person who has been in the group longest — or make someone owner first.' : ''}`)) return;
-    try { await api(`/api/groups/${enc(g.id)}/leave`, { method: 'POST' }); soc.invalidate(); forget(key); listCache = null; toast('You left the group'); window.fwGo('#/chats', { replace: true }); } catch (e) { toast(e.message); }
+    const alone = g.members.length <= 1;
+    if (!confirm(alone ? `Leave “${g.title}”? You're the only one left, so leaving dissolves the group and deletes all its messages.` : `Leave “${g.title}”? You can be added back by a member.${heir ? ' Ownership passes to the person who has been in the group longest — or make someone owner first.' : ''}`)) return;
+    try { const r = await api(`/api/groups/${enc(g.id)}/leave`, { method: 'POST' }); soc.invalidate(); forget(key); listCache = null; toast(r.dissolved ? 'Group dissolved' : 'You left the group'); window.fwGo('#/chats', { replace: true }); } catch (e) { toast(e.message); }
   });
   act('dissolve', async () => {
     if (!confirm(`Dissolve “${g.title}”? Everyone is taken out of the group and all its messages are deleted. This can't be undone.`)) return;

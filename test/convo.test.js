@@ -139,7 +139,23 @@ test('conv groups: @mention pushes through mute; swipe delete keeps membership; 
   const g2 = (await a.call('/api/groups', { members: [b.id, c.id] })).id;
   await b.call(`/api/groups/${g2}/leave`, {});
   await c.call(`/api/groups/${g2}/leave`, {});
-  assert.equal((await a.call(`/api/conv/${k('g:' + g2)}`)).conv.group.members.length, 1);
+  // …and keeps the history.
+  const left = await a.call(`/api/conv/${k('g:' + g2)}`);
+  assert.equal(left.conv.group.members.length, 1);
+  assert.ok(left.messages.some((m) => /started the group/.test(m.text || '')));
+  // Deleting it from Chats when you're the only one left dissolves it.
+  assert.equal((await a.call(`/api/conv/${k('g:' + g2)}`, null, 'DELETE')).dissolved, true);
+  assert.equal((await a.call(`/api/conv/${k('g:' + g2)}`)).status, 404);
+  assert.equal(env.DB.raw.prepare('SELECT COUNT(*) AS n FROM chat_messages WHERE pair = ?').get('g:' + g2).n, 0);
+  // The last one leaving dissolves it too, and clears rows others had for it.
+  const g3 = (await a.call('/api/groups', { members: [b.id, c.id] })).id;
+  await a.call(`/api/groups/${g3}/members/${b.id}`, null, 'DELETE');
+  assert.equal((await b.call('/api/conv')).chats.find((x) => x.key === 'g:' + g3).gone, 'removed');
+  await c.call(`/api/groups/${g3}/leave`, {});
+  assert.ok((await a.call(`/api/conv/${k('g:' + g3)}`)).messages.length > 0);
+  assert.equal((await a.call(`/api/groups/${g3}/leave`, {})).dissolved, true);
+  assert.ok(!(await b.call('/api/conv')).chats.some((x) => x.key === 'g:' + g3));
+  assert.equal(env.DB.raw.prepare('SELECT COUNT(*) AS n FROM chat_groups WHERE id = ?').get(g3).n, 0);
 });
 
 test('group invitations: owner approval and "ask me first"', async () => {

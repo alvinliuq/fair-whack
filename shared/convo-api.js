@@ -385,7 +385,8 @@ export function registerConvoRoutes(d) {
 
   /**
    * Delete a chat from my list (swipe left). 1:1: cleared for me (see DELETE /api/chats/:id). Group: I stay a member,
-   * its history is cleared for me and it shows again with the next message. A dissolved/removed group row: gone.
+   * its history is cleared for me and it shows again with the next message — unless I'm the only one left, then the
+   * group is dissolved. A dissolved/removed group row: gone.
    */
   route('DELETE', '/api/conv/:key', async ({ env, user, params }) => {
     const me = user.id, key = params.key;
@@ -396,6 +397,9 @@ export function registerConvoRoutes(d) {
       await env.DB.prepare('DELETE FROM chat_group_gone WHERE group_id = ? AND user_id = ?').bind(gid, me).run();
       return json({ ok: true });
     }
+    // The only one left: deleting the chat dissolves the group (its messages are deleted).
+    const n = (await one(env, 'SELECT COUNT(*) AS n FROM chat_group_members WHERE group_id = ?', gid)).n;
+    if (n <= 1) { await d.dissolveEmpty(env, gid); return json({ ok: true, dissolved: true }); }
     await env.DB.prepare(`INSERT INTO chat_reads (user_id, pair, read_at, cleared_at) VALUES (?, ?, ?, ?)
         ON CONFLICT(user_id, pair) DO UPDATE SET read_at = excluded.read_at, cleared_at = excluded.cleared_at`).bind(me, key, at, at).run();
     return json({ ok: true });

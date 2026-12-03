@@ -1555,3 +1555,4 @@ input, textarea, [contenteditable="true"] { -webkit-user-select: text; user-sele
 .list-rows.deals-list .swipe > .r.deal { position: relative; z-index: 1; border-top: 0; background: #fff; touch-action: pan-y; }
 .lp .lp-msg { font-weight: 400; font-size: 15px; line-height: 1.38; }
 .lp .lp-msg .bubble { margin: 0; }
+.alone-note { font-size: 13px; line-height: 1.35; color: var(--ink-2); background: #fff; border: 1px dashed var(--line); border-radius: 12px; padding: 8px 10px; margin: 4px 0 6px; }
