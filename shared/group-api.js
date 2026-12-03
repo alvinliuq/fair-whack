@@ -9,6 +9,11 @@
 //     member who has been in the group longest becomes owner.
 //   - Only the owner renames the group (empty name = shown as the members' names). Anyone can leave; the last one
 //     out deletes it.
+//   - The owner can dissolve the group: everyone is taken out and the messages are deleted. Each member keeps one row
+//     in Chats saying it was dissolved (or, for someone the owner removed, that they were removed) until they delete it.
+//   - "Owner approves new members" (set when starting the group, the owner can change it): people a member adds wait
+//     for the owner. Anyone can set Settings → Privacy → "Ask me before adding me to a group": they are invited and
+//     join only if they accept (after the owner, if both apply).
 //   - Members don't have to be friends with each other: each can send any other member a friend request from the
 //     group (the other person still accepts). Messages from someone you blocked are hidden from you.
 //   - Shared products, reactions (👍 🛒 ✅ with counts), deleting your own message and reporting work as in 1:1 chats.
@@ -161,15 +166,18 @@ export function registerGroupRoutes(d) {
     if (friends.length < 2) throw new HttpError(400, 'Choose at least 2 friends for a group');
     const name = String(b.name || '').trim().replace(/\s+/g, ' ').slice(0, NAME_MAX) || null;
     const id = uid(), at = nowIso();
+    const approve = b.approveInvites ? 1 : 0;
     await env.DB.batch([
-      env.DB.prepare('INSERT INTO chat_groups (id, name, created_by, owner_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').bind(id, name, me.id, me.id, at, at),
+      env.DB.prepare('INSERT INTO chat_groups (id, name, created_by, owner_id, approve_invites, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)').bind(id, name, me.id, me.id, approve, at, at),
       env.DB.prepare('INSERT INTO chat_group_members (group_id, user_id, added_by, joined_at) VALUES (?, ?, ?, ?)').bind(id, me.id, me.id, at),
-      ...friends.map((f) => env.DB.prepare('INSERT INTO chat_group_members (group_id, user_id, added_by, joined_at) VALUES (?, ?, ?, ?)').bind(id, f.id, me.id, at)),
     ]);
-    await addEvent(env, id, me.id, `${me.name} started the group${name ? ` “${name}”` : ''} with ${listNames(friends.map((f) => f.name))}`);
+    const g = { id, name, owner_id: me.id, approve_invites: approve };
+    const { added, pending } = await admit(env, g, me, friends);
+    await addEvent(env, id, me.id, `${me.name} started the group${name ? ` “${name}”` : ''}${added.length ? ` with ${listNames(added.map((f) => f.name))}` : ''}`);
+    if (pending.length) await addEvent(env, id, me.id, `Invited ${listNames(pending.map((f) => f.name))} · they join once they accept`);
     await env.DB.prepare(`INSERT INTO chat_reads (user_id, pair, read_at) VALUES (?, ?, ?) ON CONFLICT(user_id, pair) DO UPDATE SET read_at = excluded.read_at`).bind(me.id, gpair(id), nowIso()).run();
-    await pushGroup(env, id, me.id, `${me.name} added you to a group`, name || `With ${listNames(friends.map((f) => f.name))}`);
-    return json({ ok: true, id });
+    await pushGroup(env, id, me.id, `${me.name} added you to a group`, name || `With ${listNames(added.map((f) => f.name))}`);
+    return json({ ok: true, id, added: added.length, pending: pending.map((p) => ({ name: p.name, stage: p.stage })) });
   });
 
   /** One group chat: like GET /api/chats/:id (?after= polling, ?before= older, ?read=1), plus the members. */
@@ -256,31 +264,22 @@ export function registerGroupRoutes(d) {
     const inGroup = new Set((await members(env, g.id)).map((u) => u.id));
     const add = (await myFriends(env, user.id, ids.filter((id) => !inGroup.has(id)))).slice(0, MAX_MEMBERS - inGroup.size);
     if (!add.length) throw new HttpError(400, inGroup.size >= MAX_MEMBERS ? `A group can have up to ${MAX_MEMBERS} people` : 'Choose friends who aren’t in the group yet');
-    const at = nowIso();
-    await env.DB.batch(add.map((f) => env.DB.prepare('INSERT OR IGNORE INTO chat_group_members (group_id, user_id, added_by, joined_at) VALUES (?, ?, ?, ?)').bind(g.id, f.id, user.id, at)));
-    await addEvent(env, g.id, user.id, `${user.name} added ${listNames(add.map((f) => f.name))}`);
-    for (const f of add) await notify(env, f.id, { kind: 'chat', title: `${user.name} added you to a group`, body: g.name || 'Tap to say hi', url: `/#/group/${encodeURIComponent(g.id)}` });
-    return json({ ok: true, added: add.length });
+    const { added, pending } = await admit(env, g, user, add);
+    if (added.length) await addEvent(env, g.id, user.id, `${user.name} added ${listNames(added.map((f) => f.name))}`);
+    for (const f of added) await notify(env, f.id, { kind: 'chat', title: `${user.name} added you to a group`, body: g.name || 'Tap to say hi', url: `/#/group/${encodeURIComponent(g.id)}` });
+    return json({ ok: true, added: added.length, pending: pending.map((p) => ({ name: p.name, stage: p.stage })) });
   });
 
-  /** A group needs at least 2 people: below that it is dissolved (messages go, it leaves everyone's Chats). */
-  async function dissolveIfSmall(env, id) {
-    const n = (await env.DB.prepare('SELECT COUNT(*) AS n FROM chat_group_members WHERE group_id = ?').bind(id).first()).n;
-    if (n >= 2) return false;
-    await deleteGroup(env, id);
-    return true;
-  }
-
-  /** Leave. If fewer than 2 people are left, the group is dissolved. */
+  /** Leave. The last one out deletes the group and its messages. */
   route('POST', '/api/groups/:id/leave', async ({ env, user, params }) => {
     const g = await groupMember(env, params.id, user.id);
     await env.DB.batch([
       env.DB.prepare('DELETE FROM chat_group_members WHERE group_id = ? AND user_id = ?').bind(g.id, user.id),
       env.DB.prepare('DELETE FROM chat_reads WHERE user_id = ? AND pair = ?').bind(user.id, gpair(g.id)),
     ]);
-    if (await dissolveIfSmall(env, g.id)) return json({ ok: true, dissolved: true });
     const next = await env.DB.prepare('SELECT u.id, u.name FROM chat_group_members m JOIN users u ON u.id = m.user_id WHERE m.group_id = ? ORDER BY m.joined_at, u.name LIMIT 1').bind(g.id).first();
-    {
+    if (!next) await deleteGroup(env, g.id);
+    else {
       await addEvent(env, g.id, user.id, `${user.name} left the group`);
       if (g.owner_id === user.id) {
         await env.DB.prepare('UPDATE chat_groups SET owner_id = ? WHERE id = ?').bind(next.id, g.id).run();
@@ -308,12 +307,15 @@ export function registerGroupRoutes(d) {
     if (params.uid === user.id) throw new HttpError(400, 'To go, leave the group instead');
     const u = await env.DB.prepare('SELECT u.id, u.name FROM chat_group_members m JOIN users u ON u.id = m.user_id WHERE m.group_id = ? AND m.user_id = ?').bind(g.id, params.uid).first();
     if (!u) throw new HttpError(404, 'This person is not in the group');
+    const title = titleOf(g, await members(env, g.id), u.id);
     await env.DB.batch([
       env.DB.prepare('DELETE FROM chat_group_members WHERE group_id = ? AND user_id = ?').bind(g.id, u.id),
       env.DB.prepare('DELETE FROM chat_reads WHERE user_id = ? AND pair = ?').bind(u.id, gpair(g.id)),
+      env.DB.prepare(`INSERT INTO chat_group_gone (group_id, user_id, title, reason, by_name, at) VALUES (?, ?, ?, 'removed', ?, ?)
+          ON CONFLICT(group_id, user_id) DO UPDATE SET title = excluded.title, reason = 'removed', by_name = excluded.by_name, at = excluded.at`).bind(g.id, u.id, title, user.name, nowIso()),
     ]);
-    if (await dissolveIfSmall(env, g.id)) return json({ ok: true, dissolved: true });
     await addEvent(env, g.id, user.id, `${user.name} removed ${u.name}`);
+    await notify(env, u.id, { kind: 'chat', title: `${user.name} removed you from a group`, body: title, url: `/#/group/${encodeURIComponent(g.id)}` });
     return json({ ok: true });
   });
 
@@ -336,9 +338,125 @@ export function registerGroupRoutes(d) {
       env.DB.prepare('DELETE FROM chat_messages WHERE pair = ?').bind(gpair(id)),
       env.DB.prepare('DELETE FROM chat_reads WHERE pair = ?').bind(gpair(id)),
       env.DB.prepare('DELETE FROM chat_group_members WHERE group_id = ?').bind(id),
+      env.DB.prepare('DELETE FROM chat_group_invites WHERE group_id = ?').bind(id),
+      env.DB.prepare('DELETE FROM chat_hidden WHERE message_id NOT IN (SELECT id FROM chat_messages)'),
       env.DB.prepare('DELETE FROM chat_groups WHERE id = ?').bind(id),
     ]);
   }
+  d.deleteGroup = deleteGroup;
+
+  /** Owner: dissolve the group. Everyone is taken out, the messages are deleted; each member keeps a "dissolved" row. */
+  route('DELETE', '/api/groups/:id', async ({ env, user, params }) => {
+    const g = await groupOwner(env, params.id, user.id);
+    const list = await members(env, g.id);
+    const at = nowIso();
+    await env.DB.batch(list.map((u) => env.DB.prepare(`INSERT INTO chat_group_gone (group_id, user_id, title, reason, by_name, at) VALUES (?, ?, ?, 'dissolved', ?, ?)
+        ON CONFLICT(group_id, user_id) DO UPDATE SET title = excluded.title, reason = 'dissolved', by_name = excluded.by_name, at = excluded.at`).bind(g.id, u.id, titleOf(g, list, u.id), user.name, at)));
+    await deleteGroup(env, g.id);
+    for (const u of list) if (u.id !== user.id) await notify(env, u.id, { kind: 'chat', title: `${user.name} dissolved a group`, body: titleOf(g, list, u.id), url: `/#/group/${encodeURIComponent(g.id)}` });
+    return json({ ok: true });
+  });
+
+  /** Owner: group settings ({ approveInvites }). */
+  route('PUT', '/api/groups/:id/settings', async ({ env, user, params, request }) => {
+    const g = await groupOwner(env, params.id, user.id);
+    const on = (await body(request)).approveInvites ? 1 : 0;
+    if (on !== (g.approve_invites ? 1 : 0)) {
+      await env.DB.prepare('UPDATE chat_groups SET approve_invites = ? WHERE id = ?').bind(on, g.id).run();
+      await addEvent(env, g.id, user.id, on ? `${user.name} turned on: the owner approves new members` : `${user.name} turned off owner approval for new members`);
+    }
+    return json({ ok: true, approveInvites: !!on });
+  });
+
+  // ----- invitations: owner approval, and people who asked to be asked first -----
+  /**
+   * Put people into the group, or invite them: when a member (not the owner) adds people to a group that needs the
+   * owner's approval, they wait for the owner; people who asked to be asked first get an invitation.
+   * Returns { added: [users], pending: [users] }.
+   */
+  async function admit(env, g, adder, people) {
+    const at = nowIso();
+    const added = [], pending = [];
+    const consent = new Set();
+    if (people.length) {
+      for (const r of (await env.DB.prepare(`SELECT id FROM users WHERE group_consent = 1 AND id IN (${people.map(() => '?').join(',')})`).bind(...people.map((p) => p.id)).all()).results) consent.add(r.id);
+    }
+    const stmts = [];
+    for (const p of people) {
+      const stage = adder.id !== g.owner_id && g.approve_invites ? 'owner' : consent.has(p.id) ? 'user' : null;
+      if (!stage) {
+        added.push(p);
+        stmts.push(env.DB.prepare('INSERT OR IGNORE INTO chat_group_members (group_id, user_id, added_by, joined_at) VALUES (?, ?, ?, ?)').bind(g.id, p.id, adder.id, at));
+        stmts.push(env.DB.prepare('DELETE FROM chat_group_gone WHERE group_id = ? AND user_id = ?').bind(g.id, p.id));
+        stmts.push(env.DB.prepare('DELETE FROM chat_group_invites WHERE group_id = ? AND user_id = ?').bind(g.id, p.id));
+      } else {
+        pending.push({ ...p, stage });
+        stmts.push(env.DB.prepare(`INSERT INTO chat_group_invites (id, group_id, user_id, invited_by, stage, created_at) VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(group_id, user_id) DO UPDATE SET invited_by = excluded.invited_by, stage = excluded.stage, created_at = excluded.created_at`).bind(uid(), g.id, p.id, adder.id, stage, at));
+      }
+    }
+    if (stmts.length) await env.DB.batch(stmts);
+    const title = g.name || 'a group';
+    for (const p of pending) {
+      if (p.stage === 'user') await notify(env, p.id, { kind: 'chat', title: `${adder.name} invited you to a group`, body: `${title} · Tap to join or decline`, url: '/#/chats' });
+    }
+    if (pending.some((p) => p.stage === 'owner')) {
+      await notify(env, g.owner_id, { kind: 'chat', title: `${adder.name} wants to add people to ${title}`, body: 'Tap to approve or decline', url: `/#/group/${encodeURIComponent(g.id)}` });
+    }
+    return { added, pending };
+  }
+
+  /** Owner: approve or decline someone waiting ({ approve }). If they asked to be asked first, they are invited next. */
+  route('POST', '/api/groups/:id/invites/:inv', async ({ env, user, params, request }) => {
+    const g = await groupOwner(env, params.id, user.id);
+    const inv = await env.DB.prepare("SELECT i.*, u.name FROM chat_group_invites i JOIN users u ON u.id = i.user_id WHERE i.id = ? AND i.group_id = ? AND i.stage = 'owner'").bind(params.inv, g.id).first();
+    if (!inv) throw new HttpError(404, 'This request has already been handled');
+    if (!(await body(request)).approve) {
+      await env.DB.prepare('DELETE FROM chat_group_invites WHERE id = ?').bind(inv.id).run();
+      return json({ ok: true, status: 'declined' });
+    }
+    const consent = (await env.DB.prepare('SELECT group_consent FROM users WHERE id = ?').bind(inv.user_id).first())?.group_consent;
+    if (consent) {
+      await env.DB.prepare("UPDATE chat_group_invites SET stage = 'user' WHERE id = ?").bind(inv.id).run();
+      const by = await env.DB.prepare('SELECT name FROM users WHERE id = ?').bind(inv.invited_by).first();
+      await notify(env, inv.user_id, { kind: 'chat', title: `${by?.name || user.name} invited you to a group`, body: `${g.name || 'A group'} · Tap to join or decline`, url: '/#/chats' });
+      return json({ ok: true, status: 'invited' });
+    }
+    await joinFromInvite(env, g, inv);
+    return json({ ok: true, status: 'added' });
+  });
+
+  async function joinFromInvite(env, g, inv) {
+    const at = nowIso();
+    await env.DB.batch([
+      env.DB.prepare('INSERT OR IGNORE INTO chat_group_members (group_id, user_id, added_by, joined_at) VALUES (?, ?, ?, ?)').bind(g.id, inv.user_id, inv.invited_by, at),
+      env.DB.prepare('DELETE FROM chat_group_invites WHERE id = ?').bind(inv.id),
+      env.DB.prepare('DELETE FROM chat_group_gone WHERE group_id = ? AND user_id = ?').bind(g.id, inv.user_id),
+    ]);
+    const who = await env.DB.prepare('SELECT u.name, b.name AS by_name FROM users u LEFT JOIN users b ON b.id = ? WHERE u.id = ?').bind(inv.invited_by, inv.user_id).first();
+    await addEvent(env, g.id, inv.user_id, `${who?.name || 'Someone'} joined${who?.by_name ? ` (invited by ${who.by_name})` : ''}`);
+  }
+
+  /** My invitations (Chats, top). */
+  d.groupInvites = async (env, me) => (await env.DB.prepare(`SELECT i.id, i.group_id, g.name, b.name AS by_name, i.created_at FROM chat_group_invites i
+      JOIN chat_groups g ON g.id = i.group_id LEFT JOIN users b ON b.id = i.invited_by WHERE i.user_id = ? AND i.stage = 'user' ORDER BY i.created_at DESC`).bind(me).all()).results
+    .map((r) => ({ id: r.id, groupId: r.group_id, title: r.name || 'A group', by: r.by_name || 'Someone', at: r.created_at }));
+  route('GET', '/api/group-invites', async ({ env, user }) => json({ invites: await d.groupInvites(env, user.id) }));
+  /** Join or decline an invitation ({ accept }). */
+  route('POST', '/api/group-invites/:inv', async ({ env, user, params, request }) => {
+    const inv = await env.DB.prepare("SELECT * FROM chat_group_invites WHERE id = ? AND user_id = ? AND stage = 'user'").bind(params.inv, user.id).first();
+    if (!inv) throw new HttpError(404, 'This invitation is no longer open');
+    if (!(await body(request)).accept) {
+      await env.DB.prepare('DELETE FROM chat_group_invites WHERE id = ?').bind(inv.id).run();
+      return json({ ok: true, joined: false });
+    }
+    const g = await env.DB.prepare('SELECT * FROM chat_groups WHERE id = ?').bind(inv.group_id).first();
+    if (!g) { await env.DB.prepare('DELETE FROM chat_group_invites WHERE id = ?').bind(inv.id).run(); throw new HttpError(404, 'This group no longer exists'); }
+    const n = (await env.DB.prepare('SELECT COUNT(*) AS n FROM chat_group_members WHERE group_id = ?').bind(g.id).first()).n;
+    if (n >= MAX_MEMBERS) throw new HttpError(400, `This group is full (${MAX_MEMBERS} people)`);
+    await joinFromInvite(env, g, inv);
+    return json({ ok: true, joined: true, groupId: g.id });
+  });
 
   /** Ask another member to be friends (they still accept). They're told which group it's from. */
   route('POST', '/api/groups/:id/members/:uid/friend', async ({ env, user, params }) => {

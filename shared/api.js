@@ -18,6 +18,7 @@ import { registerBrandRoutes } from './brands-api.js';
 import { registerShareRoutes } from './share-api.js';
 import { registerChatRoutes } from './chat-api.js';
 import { registerGroupRoutes } from './group-api.js';
+import { registerConvoRoutes } from './convo-api.js';
 import * as servo from './servo.js';
 import { VERIFY_TTL_MS, checkProduct, applyLive, plausible } from './live-price.js';
 import { ZYTE_MONTHLY_STOP_USD } from './budget.js';
@@ -2162,6 +2163,7 @@ const chat = { route, json, HttpError, body, nowIso, uid, COLS, pub, ACT, sortOf
 registerChatRoutes(chat);
 // Group chats (3 Dec): shared/group-api.js, on top of the chat helpers.
 registerGroupRoutes(chat);
+registerConvoRoutes(chat);
 /** A removed or merged-away tester's chats go (friendships end either way). */
 function chatCleanup(db, id) {
   return [
@@ -2169,11 +2171,9 @@ function chatCleanup(db, id) {
     db.prepare('DELETE FROM chat_messages WHERE from_user = ? OR to_user = ?').bind(id, id),
     db.prepare('DELETE FROM chat_reads WHERE user_id = ?').bind(id),
     db.prepare('DELETE FROM chat_group_members WHERE user_id = ?').bind(id),
-    // Groups left with fewer than 2 people are dissolved.
-    ...['DELETE FROM chat_reactions WHERE message_id IN (SELECT id FROM chat_messages WHERE pair IN (SELECT \'g:\' || id FROM small))',
-      'DELETE FROM chat_messages WHERE pair IN (SELECT \'g:\' || id FROM small)', 'DELETE FROM chat_reads WHERE pair IN (SELECT \'g:\' || id FROM small)',
-      'DELETE FROM chat_group_members WHERE group_id IN (SELECT id FROM small)', 'DELETE FROM chat_groups WHERE id IN (SELECT id FROM small)']
-      .map((q) => db.prepare(`WITH small AS (SELECT g.id FROM chat_groups g WHERE (SELECT COUNT(*) FROM chat_group_members m WHERE m.group_id = g.id) < 2) ${q}`)),
+    db.prepare('DELETE FROM chat_group_invites WHERE user_id = ? OR invited_by = ?').bind(id, id),
+    db.prepare('DELETE FROM chat_group_gone WHERE user_id = ?').bind(id),
+    db.prepare('DELETE FROM chat_hidden WHERE user_id = ?').bind(id),
     db.prepare('DELETE FROM share_link_views WHERE user_id = ? OR owner_id = ?').bind(id, id),
     db.prepare('DELETE FROM friend_suggest_hidden WHERE user_id = ? OR other_id = ?').bind(id, id),
   ];

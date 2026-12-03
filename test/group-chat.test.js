@@ -103,12 +103,11 @@ test('group chat: start, share, unread, rename, add, members befriend each other
   assert.ok(!(await b.call(`/api/groups/${gid}`)).messages.some((m) => m.text === 'from Dan'));
   assert.ok((await a.call(`/api/groups/${gid}`)).messages.some((m) => m.text === 'from Dan'));
 
-  // Leaving; below 2 people the group is dissolved and leaves everyone's Chats.
-  for (const x of [b, c]) assert.equal((await x.call(`/api/groups/${gid}/leave`, {})).ok, true);
+  // Leaving; the last one out deletes the group.
+  for (const x of [b, c, d]) assert.equal((await x.call(`/api/groups/${gid}/leave`, {})).ok, true);
   assert.equal((await b.call(`/api/groups/${gid}`)).status, 404);
-  assert.match((await a.call(`/api/groups/${gid}`)).messages.at(-1).text, /Cat left the group/);
-  assert.equal((await d.call(`/api/groups/${gid}/leave`, {})).dissolved, true);
-  assert.equal((await a.call(`/api/groups/${gid}`)).status, 404);
+  assert.match((await a.call(`/api/groups/${gid}`)).messages.at(-1).text, /Dan left the group/);
+  await a.call(`/api/groups/${gid}/leave`, {});
   assert.equal((await a.call('/api/chats')).chats.filter((x) => x.group).length, 0);
 });
 
@@ -154,8 +153,4 @@ test('group owner: notice, remove people, hand over ownership; members can only 
   const after = await a.call(`/api/groups/${gid}`);
   assert.equal(after.group.isOwner, true);
   assert.match(after.messages.at(-1).text, /Ann is now the group owner/);
-  // Removing the second-last person dissolves it.
-  assert.equal((await a.call(`/api/groups/${gid}/members/${c.id}`, null, 'DELETE')).dissolved, true);
-  assert.equal((await a.call('/api/chats')).chats.filter((x) => x.group).length, 0);
-  assert.equal((await c.call('/api/chats')).chats.filter((x) => x.group).length, 0);
 });

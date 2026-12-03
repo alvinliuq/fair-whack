@@ -11,3 +11,7 @@ migrations_dir = "db/migrations"
 # Workers AI: reads product photos for "search by photo" (FW1.2).
 [ai]
 binding = "AI"
+
+# Run the API close to the database (fewer slow round trips per request, e.g. opening a chat).
+[placement]
+mode = "smart"

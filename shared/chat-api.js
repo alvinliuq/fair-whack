@@ -14,7 +14,8 @@ const TEXT_MAX = 500;
 const RATE_PER_MIN = 30;
 const PUSH_GAP_MS = 3 * 60e3;
 const FEEDBACK_DAYS = 60;
-export const REACTIONS = ['like', 'want', 'bought'];
+// Product cards: like / want / bought. Any message (long-press): the six quick emoji.
+export const REACTIONS = ['like', 'want', 'bought', '👍', '❤️', '😂', '😮', '😢', '🙏'];
 const REPORT_REASONS = ['spam', 'harassment', 'inappropriate', 'other'];
 
 export function registerChatRoutes(d) {
@@ -74,10 +75,16 @@ export function registerChatRoutes(d) {
   async function contacts(env, me, ids) {
     ids = [...new Set(ids.filter(Boolean))];
     const out = new Map();
-    for (const id of ids) {
-      const u = await env.DB.prepare('SELECT id, name, handle FROM users WHERE id = ?').bind(id).first();
-      if (!u) continue;
-      const f = id === me ? null : await env.DB.prepare('SELECT status, requested_by, blocked_by FROM friendships WHERE pair = ?').bind(pairOf(me, id)).first();
+    if (!ids.length) return out;
+    const q = ids.map(() => '?').join(',');
+    const [us, fs] = await Promise.all([
+      env.DB.prepare(`SELECT id, name, handle FROM users WHERE id IN (${q})`).bind(...ids).all(),
+      env.DB.prepare(`SELECT pair, status, requested_by, blocked_by FROM friendships WHERE pair IN (${q})`).bind(...ids.map((id) => pairOf(me, id))).all(),
+    ]);
+    const fBy = new Map(fs.results.map((f) => [f.pair, f]));
+    for (const u of us.results) {
+      const id = u.id;
+      const f = id === me ? null : fBy.get(pairOf(me, id));
       const status = id === me ? 'self' : !f ? 'none' : f.status === 'accepted' ? 'friends' : f.status === 'blocked' ? (f.blocked_by === me ? 'you_blocked' : 'none')
         : f.requested_by === me ? 'requested' : 'they_requested';
       out.set(id, { id: u.id, name: u.name, handle: u.handle, status });
@@ -185,8 +192,15 @@ export function registerChatRoutes(d) {
   }
 
   /** Tell the other person, but not for every message: once per chat every few minutes while they haven't read it. */
-  async function pushChat(env, to, pair, title, bodyText, fromId, url) {
-    const r = await env.DB.prepare('SELECT read_at, last_push_at FROM chat_reads WHERE user_id = ? AND pair = ?').bind(to, pair).first();
+  async function pushChat(env, to, pair, title, bodyText, fromId, url, force) {
+    const r = await env.DB.prepare('SELECT read_at, last_push_at, muted_until FROM chat_reads WHERE user_id = ? AND pair = ?').bind(to, pair).first();
+    // Muted chats stay quiet (an @mention in a group still comes through).
+    if (!force && r?.muted_until && r.muted_until > nowIso()) return;
+    if (force) {
+      await env.DB.prepare(`INSERT INTO chat_reads (user_id, pair, last_push_at) VALUES (?, ?, ?) ON CONFLICT(user_id, pair) DO UPDATE SET last_push_at = excluded.last_push_at`).bind(to, pair, nowIso()).run();
+      await notify(env, to, { kind: 'chat', title, body: bodyText, url: url || `/#/chat/${encodeURIComponent(fromId)}` });
+      return;
+    }
     const lastPush = r?.last_push_at ? Date.parse(r.last_push_at) : 0;
     const readSince = r?.read_at && r.last_push_at && r.read_at > r.last_push_at;
     if (lastPush && Date.now() - lastPush < PUSH_GAP_MS && !readSince) return;
@@ -194,7 +208,7 @@ export function registerChatRoutes(d) {
     await notify(env, to, { kind: 'chat', title, body: bodyText, url: url || `/#/chat/${encodeURIComponent(fromId)}` });
   }
   // Shared with group chats (shared/group-api.js).
-  Object.assign(d, { chatProducts: products, chatReactions: reactionsFor, chatContacts: contacts, pushChat, rateCheck, preview });
+  Object.assign(d, { chatProducts: products, chatReactions: reactionsFor, chatContacts: contacts, pushChat, rateCheck, preview, friendOf, recommend: (...a) => recommend(...a) });
 
   /** Send a text, or share a product into the chat ({ product_id, text }). */
   route('POST', '/api/chats/:id', async ({ env, user, params, request }) => {
@@ -278,8 +292,8 @@ export function registerChatRoutes(d) {
    * friend shared leave my "Shared with you". It shows again when either of us sends something new. Messages both of
    * us have deleted are removed for good. Works whether or not we are still friends.
    */
-  route('DELETE', '/api/chats/:id', async ({ env, user, params }) => {
-    const me = user.id, other = params.id;
+  route('DELETE', '/api/chats/:id', async ({ env, user, params }) => clearDm(env, user.id, params.id));
+  async function clearDm(env, me, other) {
     if (other === me || /^g:/.test(other)) throw new HttpError(400, 'Not a chat');
     const pair = pairOf(me, other), at = nowIso();
     await env.DB.batch([
@@ -296,7 +310,8 @@ export function registerChatRoutes(d) {
       ]);
     }
     return json({ ok: true });
-  });
+  }
+  d.clearDm = clearDm;
 
   /** React to a friend's message: like | want | bought, or null to take it back. */
   route('POST', '/api/chat-messages/:id/react', async ({ env, user, params, request }) => {
@@ -315,8 +330,18 @@ export function registerChatRoutes(d) {
     return json({ ok: true, emoji: emoji ?? null });
   });
 
-  /** Delete one of my own messages (the other person sees "Message deleted"). */
-  route('DELETE', '/api/chat-messages/:id', async ({ env, user, params }) => {
+  /**
+   * Delete a message. ?for=me: only from my view (any message I can see). Otherwise (my own messages): for everyone,
+   * the others see "Message deleted".
+   */
+  route('DELETE', '/api/chat-messages/:id', async ({ env, user, params, url }) => {
+    if (url.searchParams.get('for') === 'me') {
+      const m = await env.DB.prepare(`SELECT id FROM chat_messages WHERE id = ? AND (from_user = ? OR to_user = ?
+          OR (pair LIKE 'g:%' AND EXISTS (SELECT 1 FROM chat_group_members g WHERE 'g:' || g.group_id = chat_messages.pair AND g.user_id = ?)))`).bind(params.id, user.id, user.id, user.id).first();
+      if (!m) throw new HttpError(404, 'Not found');
+      await env.DB.prepare('INSERT OR IGNORE INTO chat_hidden (user_id, message_id) VALUES (?, ?)').bind(user.id, m.id).run();
+      return json({ ok: true });
+    }
     const m = await env.DB.prepare('SELECT * FROM chat_messages WHERE id = ? AND from_user = ?').bind(params.id, user.id).first();
     if (!m) throw new HttpError(404, 'Not found');
     await env.DB.batch([
@@ -352,17 +377,21 @@ export function registerChatRoutes(d) {
     const since = new Date(Date.now() - FEEDBACK_DAYS * 86400e3).toISOString();
     const m = await env.DB.prepare(`SELECT m.id, m.pair, m.from_user, m.product_id FROM chat_messages m
         JOIN retailer_product mp ON mp.id = m.product_id
-        JOIN friendships f ON f.pair = m.pair AND f.status = 'accepted'
-        WHERE m.kind = 'product' AND m.to_user = ? AND m.deleted_at IS NULL AND m.created_at > ?
+        WHERE m.kind = 'product' AND m.from_user <> ?1
+          AND ((m.to_user = ?1 AND EXISTS (SELECT 1 FROM friendships f WHERE f.pair = m.pair AND f.status = 'accepted'))
+            OR (m.pair LIKE 'g:%' AND EXISTS (SELECT 1 FROM chat_group_members gm WHERE 'g:' || gm.group_id = m.pair AND gm.user_id = ?1 AND gm.joined_at <= m.created_at)))
+          AND m.deleted_at IS NULL AND m.created_at > ?
           AND (m.product_id = ? OR (? IS NOT NULL AND mp.canonical_product_id = ?))
           AND NOT EXISTS (SELECT 1 FROM chat_messages a WHERE a.kind = 'added' AND a.reply_to = m.id)
-          AND m.created_at > COALESCE((SELECT r.cleared_at FROM chat_reads r WHERE r.user_id = m.to_user AND r.pair = m.pair), '')
+          AND m.created_at > COALESCE((SELECT r.cleared_at FROM chat_reads r WHERE r.user_id = ?1 AND r.pair = m.pair), '')
         ORDER BY m.created_at DESC LIMIT 1`).bind(user.id, since, p.id, p.c, p.c).first();
     if (!m) return;
     const me = await ensureSocial(env, user);
+    const grp = m.pair.startsWith('g:');
     await env.DB.prepare("INSERT INTO chat_messages (id, pair, from_user, to_user, kind, product_id, reply_to, created_at) VALUES (?, ?, ?, ?, 'added', ?, ?, ?)")
-      .bind(uid(), m.pair, me.id, m.from_user, m.product_id, m.id, nowIso()).run();
-    await notify(env, m.from_user, { kind: 'chat', title: `${me.name} added your find to their list`, body: `${p.name} · Tap to say hi`, url: `/#/chat/${encodeURIComponent(me.id)}` });
+      .bind(uid(), m.pair, me.id, grp ? m.pair : m.from_user, m.product_id, m.id, nowIso()).run();
+    await notify(env, m.from_user, { kind: 'chat', title: `${me.name} added your find to their list`, body: `${p.name} · Tap to say hi`,
+      url: grp ? `/#/group/${encodeURIComponent(m.pair.slice(2))}` : `/#/chat/${encodeURIComponent(me.id)}` });
   };
 
   // ----- People you may know -----

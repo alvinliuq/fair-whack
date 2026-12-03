@@ -51,7 +51,7 @@ export async function meSheet() {
   document.querySelectorAll('#sheet .menu a').forEach((a) => a.addEventListener('click', () => { $('#sheet').hidden = true; }));
 }
 
-const initials = (n) => String(n || '?').split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
+export const initials = (n) => String(n || '?').split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
 
 /** Unread chat messages (shared products included) badge the Chats button; friend requests badge the Me button. */
 export async function refreshBadge() {
@@ -63,12 +63,12 @@ export async function refreshBadge() {
 }
 
 let cache = null, cacheAt = 0;
-async function socialData(fresh) {
+export async function socialData(fresh) {
   if (!fresh && cache && Date.now() - cacheAt < 15000) return cache;
   cache = await ctx.api('/api/social'); cacheAt = Date.now();
   return cache;
 }
-const invalidate = () => { cache = null; };
+export const invalidate = () => { cache = null; };
 
 // ---------- Friends ----------
 export async function friendsPage() {
@@ -362,12 +362,12 @@ export async function homeRail(el) {
 // ---------- Chats (social loop P1, 3 Dec) ----------
 // Me → Chats: one chat per friend. Shared products are messages: add to your list in one tap, react
 // (👍 good deal · 🛒 want it · ✅ bought it). The sharer sees when their find goes onto your list.
-const REACT = [['like', '👍', 'Good deal'], ['want', '🛒', 'Want it'], ['bought', '✅', 'Bought it']];
+export const REACT = [['like', '👍', 'Good deal'], ['want', '🛒', 'Want it'], ['bought', '✅', 'Bought it']];
 const REACT_SAID = { like: 'thinks it’s a good deal', want: 'wants it too', bought: 'bought it' };
-const saveOf = (p) => (p?.was && p.effective != null && p.was > p.effective ? p.was - p.effective : 0);
+export const saveOf = (p) => (p?.was && p.effective != null && p.was > p.effective ? p.was - p.effective : 0);
 
 /** People you may know (friends page and chats page). */
-async function suggestions(el, changed) {
+export async function suggestions(el, changed) {
   const { api, esc, toast } = ctx;
   if (!el) return;
   const d = await api('/api/friends/suggestions').catch(() => ({ people: [] }));
@@ -560,7 +560,18 @@ export async function chatPage(friendId) {
 // Chats → New group: pick 2+ friends (and a name if you like). Anyone in the group can share products, rename it,
 // add their own friends, and send other members a friend request. Leaving is from the ••• menu.
 // The creator is the owner: sets the group notice (pinned at the top), removes people, and can hand ownership on.
-const groupMemberAction = (p, gid) => ({
+/** "Added 2 · Eve will join once she accepts" */
+export function addedText(r, started) {
+  const inv = (r.pending || []).filter((p) => p.stage === 'user').map((p) => p.name);
+  const own = (r.pending || []).filter((p) => p.stage === 'owner').map((p) => p.name);
+  const parts = [];
+  if (!started && r.added) parts.push(r.added === 1 ? 'Added' : `Added ${r.added} people`);
+  if (started) parts.push('Group started');
+  if (own.length) parts.push(`${own.join(', ')} ${own.length === 1 ? 'waits' : 'wait'} for the owner to approve`);
+  if (inv.length) parts.push(`${inv.join(', ')} will join once they accept`);
+  return parts.join(' · ') || 'Done';
+}
+export const groupMemberAction = (p, gid) => ({
   none: `<button type="button" class="btn small" data-befriend="${ctx.esc(p.id)}">Add friend</button>`,
   they_requested: `<button type="button" class="btn small" data-befriend="${ctx.esc(p.id)}">Accept</button>`,
   requested: '<span class="small muted">Request sent</span>',
@@ -569,7 +580,7 @@ const groupMemberAction = (p, gid) => ({
   you_blocked: '<span class="small muted">Blocked</span>',
 }[p.status] || '');
 
-async function befriendMember(gid, person, after) {
+export async function befriendMember(gid, person, after) {
   const { api, toast } = ctx;
   try {
     const r = await api(`/api/groups/${encodeURIComponent(gid)}/members/${encodeURIComponent(person.id)}/friend`, { method: 'POST' });
@@ -584,7 +595,7 @@ async function befriendMember(gid, person, after) {
  * Chats → ＋ New group, or (with `withFriend`) the add-people button in a 1:1 chat: that friend is already in,
  * pick at least one more. The 1:1 chat stays as it is; the group is a new chat. More people can be added later.
  */
-async function newGroupSheet(withFriend) {
+export async function newGroupSheet(withFriend) {
   const { sheet, esc, api, toast } = ctx;
   const s = await socialData(true).catch(() => null);
   const friends = (s?.friends || []).filter((f) => !withFriend || f.id !== withFriend.id);
@@ -593,6 +604,7 @@ async function newGroupSheet(withFriend) {
   sheet(`<h3>${withFriend ? `Add people to a group with ${esc(withFriend.name)}` : 'New group'}</h3>
     ${friends.length >= need ? `<form id="ng-f">
       <input name="name" maxlength="40" placeholder="Group name (optional)" style="width:100%;margin:0 0 8px">
+      <label class="row small approve-opt"><input type="checkbox" name="approve"> <span><b>I approve new members</b><br><span class="muted">People that members add join only after you say yes. You can change this later.</span></span></label>
       <div class="card list-rows friends-pick">${withFriend ? row(withFriend, true) : ''}${friends.map((f) => row(f)).join('')}</div>
       <button class="btn" style="width:100%;margin-top:8px" disabled>${withFriend ? 'Choose at least 1 more friend' : 'Choose at least 2 friends'}</button>
       ${withFriend ? `<p class="small muted" style="margin:8px 0 0">This starts a new group chat. Your chat with ${esc(withFriend.name)} stays as it is. You can add more people to the group any time.</p>` : ''}
@@ -613,8 +625,9 @@ async function newGroupSheet(withFriend) {
     if (members.length < 2 || btn.dataset.busy) return;
     btn.dataset.busy = '1'; btn.disabled = true;
     try {
-      const r = await api('/api/groups', { method: 'POST', body: { members, name: f.name.value } });
+      const r = await api('/api/groups', { method: 'POST', body: { members, name: f.name.value, approveInvites: f.approve.checked } });
       invalidate(); $('#sheet').hidden = true;
+      if (r.pending?.length) toast(addedText({ added: r.added, pending: r.pending }, true));
       window.fwGo(`#/group/${encodeURIComponent(r.id)}`);
     } catch (err) { toast(err.message); delete btn.dataset.busy; btn.disabled = false; }
   };
@@ -784,7 +797,7 @@ function groupBubble(m, showName) {
 }
 
 /** A member: their name, User ID and a way to become friends. */
-function personSheet(group, p, after) {
+export function personSheet(group, p, after) {
   const { sheet, esc, api, toast } = ctx;
   const manage = group.isOwner && p.status !== 'self';
   sheet(`<div class="me-head"><span class="avatar big">${esc(initials(p.name))}</span><div><b>${esc(p.name)}</b>${p.owner ? ' <span class="owner-tag">Owner</span>' : ''}<div class="small muted">User ID: ${esc(p.handle || '')}</div></div><span class="spacer"></span>${groupMemberAction(p, group.id)}</div>
@@ -800,12 +813,10 @@ function personSheet(group, p, after) {
     catch (e) { toast(e.message); }
   };
   $('#sheet [data-act=remove]').onclick = async () => {
-    const last = group.members.length <= 2;
-    if (!confirm(last ? `Remove ${p.name}? A group needs at least 2 people, so “${group.title}” will be dissolved and its messages deleted.` : `Remove ${p.name} from “${group.title}”?`)) return;
+    if (!confirm(`Remove ${p.name} from “${group.title}”? They'll see that they were removed and can't read the group any more.`)) return;
     try {
-      const r = await api(`/api/groups/${encodeURIComponent(group.id)}/members/${encodeURIComponent(p.id)}`, { method: 'DELETE' });
+      await api(`/api/groups/${encodeURIComponent(group.id)}/members/${encodeURIComponent(p.id)}`, { method: 'DELETE' });
       $('#sheet').hidden = true;
-      if (r.dissolved) { invalidate(); toast('Group dissolved'); window.fwGo('#/chats', { replace: true }); return; }
       toast(`${p.name} removed`); after?.();
     }
     catch (e) { toast(e.message); }
@@ -813,7 +824,7 @@ function personSheet(group, p, after) {
 }
 
 /** Owner: the one-line group notice, pinned at the top of the chat. */
-function noticeSheet(group, after) {
+export function noticeSheet(group, after) {
   const { sheet, esc, api, toast } = ctx;
   sheet(`<h3>📌 Group notice</h3><form id="nt-f">
     <textarea name="t" rows="3" maxlength="200" placeholder="e.g. Costco run this Saturday — post what you need" style="width:100%">${esc(group.notice?.text || '')}</textarea>
@@ -856,14 +867,13 @@ function groupMenu(group, after) {
   $('#sheet [data-act=add]').onclick = () => addPeopleSheet(group, after);
   $('#sheet [data-act=leave]').onclick = async () => {
     const heir = group.isOwner && group.members.find((m) => m.status !== 'self');
-    const last = group.members.length <= 2;
-    if (!confirm(last ? `Leave “${group.title}”? A group needs at least 2 people, so it will be dissolved and its messages deleted.` : `Leave “${group.title}”? You can be added back by a member.${heir ? ' Ownership passes to the person who has been in the group longest — or make someone owner first.' : ''}`)) return;
-    try { const r = await api(`/api/groups/${encodeURIComponent(group.id)}/leave`, { method: 'POST' }); invalidate(); $('#sheet').hidden = true; toast(r.dissolved ? 'Group dissolved' : 'You left the group'); window.fwGo('#/chats', { replace: true }); }
+    if (!confirm(`Leave “${group.title}”? You can be added back by a member.${heir ? ' Ownership passes to the person who has been in the group longest — or make someone owner first.' : ''}`)) return;
+    try { await api(`/api/groups/${encodeURIComponent(group.id)}/leave`, { method: 'POST' }); invalidate(); $('#sheet').hidden = true; toast('You left the group'); window.fwGo('#/chats', { replace: true }); }
     catch (e) { toast(e.message); }
   };
 }
 
-function renameSheet(group, after) {
+export function renameSheet(group, after) {
   const { sheet, esc, api, toast } = ctx;
   sheet(`<h3>Group name</h3><form id="rn-f" class="row" style="gap:8px"><input name="n" maxlength="40" value="${esc(group.name || '')}" placeholder="${esc(group.members.filter((m) => m.status !== 'self').map((m) => m.name).slice(0, 3).join(', '))}" style="flex:1"><button class="btn">Save</button></form>
     <p class="small muted">Everyone in the group sees the new name. Leave it empty to show the members' names.</p>`);
@@ -878,7 +888,7 @@ function renameSheet(group, after) {
   };
 }
 
-async function addPeopleSheet(group, after) {
+export async function addPeopleSheet(group, after) {
   const { sheet, esc, api, toast } = ctx;
   const s = await socialData(true).catch(() => null);
   const inGroup = new Set(group.members.map((m) => m.id));
@@ -886,7 +896,7 @@ async function addPeopleSheet(group, after) {
   sheet(`<h3>Add people</h3>
     ${friends.length ? `<form id="ap-f"><div class="card list-rows friends-pick">${friends.map((f) => `<label class="r friend"><span class="avatar">${esc(initials(f.name))}</span><span class="n"><b>${esc(f.name)}</b><span class="small muted">User ID: ${esc(f.handle || '')}</span></span><input type="checkbox" name="to" value="${esc(f.id)}"></label>`).join('')}</div>
       <button class="btn" style="width:100%;margin-top:8px">Add to group</button>
-      <p class="small muted" style="margin:8px 0 0">They'll see the whole conversation, including earlier messages.</p></form>`
+      <p class="small muted" style="margin:8px 0 0">They'll see messages from when they join.${group.approveInvites && !group.isOwner ? ' The owner approves new members first.' : ''} People who asked to be asked first get an invitation.</p></form>`
       : '<div class="empty" style="margin:0"><b>All your friends are already here</b>You can add your own friends. Others in the group can add theirs.</div>'}`);
   const f = $('#ap-f');
   if (f) f.onsubmit = async (e) => {
@@ -896,7 +906,7 @@ async function addPeopleSheet(group, after) {
     const btn = f.querySelector('button');
     if (btn.disabled) return;
     btn.disabled = true;
-    try { const r = await api(`/api/groups/${encodeURIComponent(group.id)}/members`, { method: 'POST', body: { ids } }); $('#sheet').hidden = true; invalidate(); toast(r.added === 1 ? 'Added' : `Added ${r.added} people`); after?.(); }
+    try { const r = await api(`/api/groups/${encodeURIComponent(group.id)}/members`, { method: 'POST', body: { ids } }); $('#sheet').hidden = true; invalidate(); toast(addedText(r)); after?.(); }
     catch (err) { toast(err.message); btn.disabled = false; }
   };
 }
@@ -972,7 +982,7 @@ function chatMenu(friend) {
   };
 }
 
-function reportSheet(friend, messageId) {
+export function reportSheet(friend, messageId) {
   const { sheet, api, toast, esc } = ctx;
   sheet(`<h3>Report ${messageId ? 'this message' : esc(friend.name)}</h3><p class="small muted" style="margin-top:-4px">The Fair Whack team will look at it. ${esc(friend.name)} isn't told who reported.</p>
     <form id="rep" class="stack">
@@ -994,7 +1004,7 @@ function reportSheet(friend, messageId) {
 }
 
 /** ＋ in the chat → Recommend a friend: pick one of my other friends. */
-async function pickFriend(friend, onPick) {
+export async function pickFriend(friend, onPick) {
   const { sheet, esc, toast } = ctx;
   const s = await socialData(true).catch(() => null);
   const others = (s?.friends || []).filter((f) => f.id !== friend.id);
@@ -1012,7 +1022,7 @@ async function pickFriend(friend, onPick) {
 }
 
 /** Friends → Manage → Recommend to a friend: send this friend's card to several friends. */
-async function recommendSheet(person) {
+export async function recommendSheet(person) {
   const { sheet, esc, api, toast } = ctx;
   const s = await socialData(true).catch(() => null);
   const others = (s?.friends || []).filter((f) => f.id !== person.id);
@@ -1039,7 +1049,7 @@ async function recommendSheet(person) {
 }
 
 /** ＋ in the chat: share something from My List. */
-async function pickFromList(friend, onPick) {
+export async function pickFromList(friend, onPick) {
   const { sheet, api, esc, toast, thumb, RET, money } = ctx;
   sheet(`<h3>Share from My List</h3><p class="muted">Loading…</p>`);
   let items = [];

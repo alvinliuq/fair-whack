@@ -1848,7 +1848,7 @@ views.more = async () => (await prof()).more();
 // Friends and sharing (Me button, top right on every page).
 let socMod;
 async function soc() {
-  if (!socMod) { socMod = await import('/social.js?v=16'); socMod.init({ api, esc, toast, app, state, logout, sheet, RET, money, thumb, heart, ago, tile, markMe, refreshHearts, bindSwipe, TRASH }); }
+  if (!socMod) { socMod = await import('/social.js?v=17'); socMod.init({ api, esc, toast, app, state, logout, sheet, RET, money, thumb, heart, ago, tile, markMe, refreshHearts, bindSwipe, TRASH }); }
   return socMod;
 }
 // FW2.2 "Your Brands, Your Deals" (public/brands.js): Home rail, campaign pages, brand alerts, Admin → Brand deals.
@@ -1872,11 +1872,23 @@ views.admincampaign = async (q, id) => (await brd()).campaignEditor(id);
 views.friends = async () => (await soc()).friendsPage();
 views.account = async () => (await soc()).accountPage();
 views.shared = async () => (await soc()).sharedPage();
-views.chats = async () => (await soc()).chatsPage();
+// Chats v2: list, chat screens (1:1 and group), chat info, privacy (public/convo.js).
+let cvMod;
+async function cv() {
+  if (!cvMod) {
+    const s = await soc();
+    cvMod = await import('/convo.js?v=1');
+    cvMod.init({ api, esc, toast, app, state, sheet, RET, money, thumb, ago, tile, heart, refreshHearts, bindSwipe, TRASH, soc: s });
+  }
+  return cvMod;
+}
+views.chats = async () => (await cv()).chatsPage();
+views.privacy = async () => (await cv()).privacyPage();
 views.adminchat = async () => (await soc()).adminReportsPage();
 views.settings = () => {
   app.innerHTML = `<h1>Settings</h1><div class="card menu">
     <a href="#/alerts"><span class="ic">🔔</span><span>Alerts<span class="sub">Turn special alerts on or off for this device</span></span></a>
+    <a href="#/privacy"><span class="ic">🔒</span><span>Privacy<span class="sub">Who can add you to groups</span></span></a>
     <a href="#/install"><span class="ic">📲</span><span>Add to Home Screen<span class="sub">Install on iPhone or Android</span></span></a>
     <a href="#/about"><span class="ic">ℹ️</span><span>About the prices<span class="sub">Where they come from and how often</span></span></a>
     <a href="#/earn"><span class="ic">🤝</span><span>How Fair Whack makes money<span class="sub">Partner brands, and what they can't change</span></span></a></div>`;
@@ -2297,8 +2309,9 @@ async function route() {
     if (name === 'same') return await views.same(q, decodeURIComponent(parts[1] || ''));
     if (name === 'brand' || name === 'admincampaign') return await views[name](q, decodeURIComponent(parts[1] || ''));
     if (name === 'add') return await (await soc()).addPage(decodeURIComponent(parts[1] || ''));
-    if (name === 'chat') return await (await soc()).chatPage(decodeURIComponent(parts[1] || ''));
-    if (name === 'group') return await (await soc()).groupPage(decodeURIComponent(parts[1] || ''));
+    if (name === 'chat') return await (await cv()).convoPage(decodeURIComponent(parts[1] || ''));
+    if (name === 'group') return await (await cv()).convoPage(`g:${decodeURIComponent(parts[1] || '')}`);
+    if (name === 'chatinfo') return await (await cv()).infoPage(decodeURIComponent(parts[1] || ''));
     return await (views[name] || views.home)(q);
   } catch (e) { if (seq === routeSeq) fail(e); }
 }
