@@ -616,6 +616,14 @@ function swipeReply(root, fn) {
   root.addEventListener('touchcancel', end, { passive: true });
 }
 
+/** A quoted product: a small copy of its card, not a link (tapping the quote jumps to the original message). */
+function quoteCard(c) {
+  const { RET, money, thumb } = ctx;
+  const b = c.best || c.product, save = ctx.soc.saveOf(b);
+  return `<span class="q-card">${thumb(b)}<span class="n"><span class="nm">${E(c.product?.name || '')}</span>
+    <span class="small"><span class="ret ${b.retailer}">${RET[b.retailer] || b.retailer}</span> <b class="num">${money(b.effective)}</b>${b.was && save ? ` <s class="muted num">${money(b.was)}</s>` : ''}</span>
+    ${save ? `<span class="save-line num">Save ${money(save)}</span>` : ''}</span></span>`;
+}
 const quoteText = (m) => (m.kind === 'product' ? `🛒 ${m.product?.name || 'A product'}` : m.kind === 'contact' ? '🤝 A friend’s card' : (m.text || '').slice(0, 120));
 
 function mentionHtml(text, m, conv) {
@@ -638,7 +646,7 @@ function renderMsg(m, { isGroup, showName, ticks, conv }) {
   const meta = `<span class="meta">${m.editedAt ? '<span class="ed">edited</span>' : ''}${hhmm(m.createdAt)}${ticks}</span>`;
   if (m.deleted) return `<div class="msg ${side}">${name}<div class="bubble gone" data-msg="${E(m.id)}">${m.mine ? 'You deleted this message' : 'This message was deleted'}${meta}</div></div>`;
   const fwd = m.forwarded ? '<span class="fwd">↪ Forwarded</span>' : '';
-  const q = m.quote ? `<button type="button" class="quote ${m.quote.mine ? 'mine' : ''}" data-quote="${E(m.quote.id)}"><b>${E(m.quote.from)}</b><span>${E(m.quote.text)}</span></button>` : '';
+  const q = m.quote ? `<button type="button" class="quote ${m.quote.mine ? 'mine' : ''} ${m.quote.card ? 'has-card' : ''}" data-quote="${E(m.quote.id)}"><b>${E(m.quote.from)}</b>${m.quote.card ? quoteCard(m.quote.card) : `<span>${E(m.quote.text)}</span>`}</button>` : '';
   const rx = m.reactions || {};
   const counts = Object.entries(rx.counts || {}).filter(([k, n]) => n && QUICK.includes(k));
   const chips = counts.length ? `<button type="button" class="rx-chips" data-who="${E(m.id)}">${counts.map(([k, n]) => `${k}${n > 1 ? `<span>${n}</span>` : ''}`).join('')}</button>` : '';
