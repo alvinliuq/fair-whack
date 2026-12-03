@@ -135,11 +135,21 @@ test('conv groups: @mention pushes through mute; swipe delete keeps membership; 
   assert.equal((await b.call(`/api/conv/${key}`)).gone.reason, 'dissolved');
   assert.equal((await a.call(`/api/conv/${key}`)).gone.reason, 'dissolved');
   assert.equal(env.DB.raw.prepare("SELECT COUNT(*) AS n FROM chat_messages WHERE pair = ?").get(`g:${gid}`).n, 0);
-  // One member left alone is NOT dissolved automatically.
+  // When only one person is left, the group dissolves by itself: messages gone, no row left in anyone's Chats.
   const g2 = (await a.call('/api/groups', { members: [b.id, c.id] })).id;
-  await b.call(`/api/groups/${g2}/leave`, {});
-  await c.call(`/api/groups/${g2}/leave`, {});
-  assert.equal((await a.call(`/api/conv/${k('g:' + g2)}`)).conv.group.members.length, 1);
+  await a.call(`/api/conv/${k('g:' + g2)}`, { text: 'hi' });
+  assert.equal((await b.call(`/api/groups/${g2}/leave`, {})).dissolved, undefined);
+  assert.equal((await c.call(`/api/groups/${g2}/leave`, {})).dissolved, true);
+  assert.equal((await a.call(`/api/conv/${k('g:' + g2)}`)).status, 404);
+  assert.ok(!(await a.call('/api/conv')).chats.some((x) => x.key === 'g:' + g2));
+  assert.equal(env.DB.raw.prepare('SELECT COUNT(*) AS n FROM chat_messages WHERE pair = ?').get('g:' + g2).n, 0);
+  // The owner removing the second-last person dissolves it too; nobody keeps a row (not even the one removed).
+  const g3 = (await a.call('/api/groups', { members: [b.id, c.id] })).id;
+  await a.call(`/api/groups/${g3}/members/${b.id}`, null, 'DELETE');
+  assert.equal((await b.call('/api/conv')).chats.find((x) => x.key === 'g:' + g3).gone, 'removed');
+  assert.equal((await a.call(`/api/groups/${g3}/members/${c.id}`, null, 'DELETE')).dissolved, true);
+  for (const x of [a, b, c]) assert.ok(!(await x.call('/api/conv')).chats.some((y) => y.key === 'g:' + g3));
+  assert.equal((await c.call(`/api/conv/${k('g:' + g3)}`)).status, 404);
 });
 
 test('group invitations: owner approval and "ask me first"', async () => {

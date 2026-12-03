@@ -813,10 +813,12 @@ export function personSheet(group, p, after) {
     catch (e) { toast(e.message); }
   };
   $('#sheet [data-act=remove]').onclick = async () => {
-    if (!confirm(`Remove ${p.name} from “${group.title}”? They'll see that they were removed and can't read the group any more.`)) return;
+    const last = group.members.length <= 2;
+    if (!confirm(last ? `Remove ${p.name}? You'd be the only one left, so “${group.title}” will be dissolved: its messages are deleted and it leaves everyone's Chats.` : `Remove ${p.name} from “${group.title}”? They'll see that they were removed and can't read the group any more.`)) return;
     try {
-      await api(`/api/groups/${encodeURIComponent(group.id)}/members/${encodeURIComponent(p.id)}`, { method: 'DELETE' });
+      const r = await api(`/api/groups/${encodeURIComponent(group.id)}/members/${encodeURIComponent(p.id)}`, { method: 'DELETE' });
       $('#sheet').hidden = true;
+      if (r.dissolved) { invalidate(); toast('Group dissolved'); window.fwGo('#/chats', { replace: true }); return; }
       toast(`${p.name} removed`); after?.();
     }
     catch (e) { toast(e.message); }

@@ -351,7 +351,14 @@ export async function convoPage(key) {
       }
       if (fresh.some((m) => !m.mine)) after();
       save();
-    } catch { /* offline: next time */ }
+    } catch (e) {
+      // The group dissolved by itself while open (only one person was left): back to Chats.
+      if (isGroup && /not in this group/.test(e.message || '') && location.hash.split('?')[0] === hash) {
+        stopPoll(); convCache.delete(key); listCache = null; ctx.soc.invalidate();
+        toast('This group was dissolved'); window.fwGo('#/chats', { replace: true });
+      }
+      /* otherwise offline: next time */
+    }
   };
   const refreshFull = () => tick(true);
   tick(true).then(after);
@@ -735,8 +742,10 @@ function gonePage(key, gone) {
   const { app } = ctx;
   document.body.classList.remove('on-chat');
   app.innerHTML = `<div class="chat-head"><span class="avatar grp gone" aria-hidden="true">👥</span><div class="t"><b>${E(gone.title)}</b></div></div>
-    <div class="empty gone-box"><b>${gone.reason === 'dissolved' ? 'This group was dissolved' : 'You were removed from this group'}</b>
-      ${gone.reason === 'dissolved' ? `${E(gone.by || 'The owner')} dissolved the group. Its messages are no longer available.` : `${E(gone.by || 'The owner')} removed you. You can't see the group's messages any more.`}
+    <div class="empty gone-box"><b>${gone.reason === 'removed' ? 'You were removed from this group' : 'This group was dissolved'}</b>
+      ${gone.reason === 'dissolved' ? `${E(gone.by || 'The owner')} dissolved the group. Its messages are no longer available.`
+        : gone.reason === 'empty' ? 'Everyone else left, so the group was dissolved. Its messages are no longer available.'
+        : `${E(gone.by || 'The owner')} removed you. You can't see the group's messages any more.`}
       <p><button class="btn danger-solid" id="gone-del">Delete chat</button></p></div>`;
   $('#gone-del').onclick = () => deleteChat({ key, kind: 'group', gone: gone.reason, name: gone.title });
 }
@@ -806,8 +815,9 @@ export async function infoPage(key) {
   });
   act('leave', async () => {
     const heir = g.isOwner && g.members.some((m) => m.status !== 'self');
-    if (!confirm(`Leave “${g.title}”? You can be added back by a member.${heir ? ' Ownership passes to the person who has been in the group longest — or make someone owner first.' : ''}`)) return;
-    try { await api(`/api/groups/${enc(g.id)}/leave`, { method: 'POST' }); soc.invalidate(); forget(key); listCache = null; toast('You left the group'); window.fwGo('#/chats', { replace: true }); } catch (e) { toast(e.message); }
+    const last = g.members.length <= 2;
+    if (!confirm(last ? `Leave “${g.title}”? Only one person would be left, so the group will be dissolved: its messages are deleted and it leaves everyone's Chats.` : `Leave “${g.title}”? You can be added back by a member.${heir ? ' Ownership passes to the person who has been in the group longest — or make someone owner first.' : ''}`)) return;
+    try { const r = await api(`/api/groups/${enc(g.id)}/leave`, { method: 'POST' }); soc.invalidate(); forget(key); listCache = null; toast(r.dissolved ? 'You left · the group was dissolved' : 'You left the group'); window.fwGo('#/chats', { replace: true }); } catch (e) { toast(e.message); }
   });
   act('dissolve', async () => {
     if (!confirm(`Dissolve “${g.title}”? Everyone is taken out of the group and all its messages are deleted. This can't be undone.`)) return;

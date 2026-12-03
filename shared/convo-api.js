@@ -187,7 +187,7 @@ export function registerConvoRoutes(d) {
     }
     for (const x of gone) {
       chats.push({ key: `g:${x.group_id}`, kind: 'group', title: x.title, group: { id: x.group_id, count: 0 }, gone: x.reason,
-        last: { text: x.reason === 'dissolved' ? `${x.by_name || 'The owner'} dissolved the group` : 'You were removed from this group', at: x.at, kind: 'event' },
+        last: { text: x.reason === 'dissolved' ? `${x.by_name || 'The owner'} dissolved the group` : x.reason === 'empty' ? 'Group dissolved · everyone else left' : 'You were removed from this group', at: x.at, kind: 'event' },
         unread: 0, at: x.at, pinned: false, muted: false });
     }
     chats.sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || (a.pinned && b.pinned ? String(b.pinnedAt).localeCompare(String(a.pinnedAt)) : 0)

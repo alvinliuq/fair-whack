@@ -103,11 +103,12 @@ test('group chat: start, share, unread, rename, add, members befriend each other
   assert.ok(!(await b.call(`/api/groups/${gid}`)).messages.some((m) => m.text === 'from Dan'));
   assert.ok((await a.call(`/api/groups/${gid}`)).messages.some((m) => m.text === 'from Dan'));
 
-  // Leaving; the last one out deletes the group.
-  for (const x of [b, c, d]) assert.equal((await x.call(`/api/groups/${gid}/leave`, {})).ok, true);
+  // Leaving; when one person is left, the group dissolves.
+  for (const x of [b, c]) assert.equal((await x.call(`/api/groups/${gid}/leave`, {})).ok, true);
   assert.equal((await b.call(`/api/groups/${gid}`)).status, 404);
-  assert.match((await a.call(`/api/groups/${gid}`)).messages.at(-1).text, /Dan left the group/);
-  await a.call(`/api/groups/${gid}/leave`, {});
+  assert.match((await a.call(`/api/groups/${gid}`)).messages.at(-1).text, /Cat left the group/);
+  assert.equal((await d.call(`/api/groups/${gid}/leave`, {})).dissolved, true);
+  assert.equal((await a.call(`/api/groups/${gid}`)).status, 404);
   assert.equal((await a.call('/api/chats')).chats.filter((x) => x.group).length, 0);
 });
 
