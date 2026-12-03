@@ -238,9 +238,10 @@ export async function shareSheet(p) {
   const link = `${ORIGIN}/#/p/${encodeURIComponent(p.id)}`;
   sheet(`<h3>Share</h3><p class="small muted" style="margin-top:-4px">${esc(p.name)} · ${RET[p.retailer]} ${money(p.effective ?? p.price)}</p>
     ${s?.friends.length ? `<form id="share-f">
+      ${s.groups?.length ? `<h4 class="pick-h">Groups</h4><div class="card list-rows friends-pick">${s.groups.map((g) => `<label class="r friend"><span class="avatar grp" aria-hidden="true">👥</span><span class="n"><b>${esc(g.title)}</b><span class="small muted">${g.count} people</span></span><input type="checkbox" name="grp" value="${esc(g.id)}"></label>`).join('')}</div><h4 class="pick-h">Friends</h4>` : ''}
       <div class="card list-rows friends-pick">${s.friends.map((f) => `<label class="r friend"><span class="avatar">${esc(initials(f.name))}</span><span class="n"><b>${esc(f.name)}</b><span class="small muted">@${esc(f.handle)}</span></span><input type="checkbox" name="to" value="${esc(f.id)}"></label>`).join('')}</div>
       <input name="note" maxlength="200" placeholder="Add a note (optional)" style="width:100%;margin:8px 0">
-      <button class="btn" style="width:100%">Send to friends</button></form>`
+      <button class="btn" style="width:100%">${s.groups?.length ? 'Send' : 'Send to friends'}</button></form>`
       : '<div class="empty" style="margin:0 0 8px"><b>No friends yet</b><a href="#/friends">Add friends</a> to share products with them.</div>'}
     <div id="share-outside" class="share-outside">
       <h4>Share outside Fair Whack</h4>
@@ -256,17 +257,20 @@ export async function shareSheet(p) {
   if (f) f.onsubmit = async (e) => {
     e.preventDefault();
     const to = [...f.querySelectorAll('input[name=to]:checked')].map((x) => x.value);
-    if (!to.length) { toast('Choose at least one friend'); return; }
+    const grps = [...f.querySelectorAll('input[name=grp]:checked')].map((x) => x.value);
+    if (!to.length && !grps.length) { toast(s.groups?.length ? 'Choose a group or a friend' : 'Choose at least one friend'); return; }
     // Sending can take a few seconds (push to each friend): ignore further taps until it's done.
     const btn = f.querySelector('button');
     if (btn.disabled) return;
     btn.disabled = true; btn.textContent = 'Sending…';
     try {
-      const r = await api('/api/shares', { method: 'POST', body: { product_id: p.id, to, note: f.note.value } });
+      const r = to.length ? await api('/api/shares', { method: 'POST', body: { product_id: p.id, to, note: f.note.value } }) : { sent: 0 };
+      for (const g of grps) await api(`/api/groups/${encodeURIComponent(g)}`, { method: 'POST', body: { product_id: p.id, text: f.note.value } });
       // Show the result on the button for a moment so the tap visibly did something, then close.
-      btn.textContent = r.sent === 1 ? 'Sent ✓' : `Sent to ${r.sent} friends ✓`;
+      const n = r.sent + grps.length;
+      btn.textContent = n === 1 ? 'Sent ✓' : !grps.length ? `Sent to ${r.sent} friends ✓` : !r.sent ? `Sent to ${grps.length} groups ✓` : `Sent to ${n} chats ✓`;
       setTimeout(() => { $('#sheet').hidden = true; }, 900);
-    } catch (err) { toast(err.message); btn.disabled = false; btn.textContent = 'Send to friends'; }
+    } catch (err) { toast(err.message); btn.disabled = false; btn.textContent = 'Send'; }
   };
   prepareOutside(p);
 }
@@ -393,16 +397,18 @@ export async function chatsPage() {
   const { app, esc, api, ago } = ctx;
   app.innerHTML = '<h1>Chats</h1><p class="muted">Loading…</p>';
   const d = await api('/api/chats');
-  app.innerHTML = `<h1>Chats</h1>
-    ${d.chats.length ? `<div class="card list-rows chats">${d.chats.map((c) => `<a class="r chat-row ${c.unread ? 'new' : ''}" href="#/chat/${encodeURIComponent(c.friend.id)}">
-        <span class="avatar">${esc(initials(c.friend.name))}</span>
-        <span class="n"><span class="top"><b>${esc(c.friend.name)}</b>${c.last ? `<span class="small muted">${ago(c.last.at)}</span>` : ''}</span>
+  const friendCount = d.chats.filter((c) => c.friend).length;
+  app.innerHTML = `<div class="row chats-head"><h1>Chats</h1><span class="spacer"></span>${friendCount >= 2 ? '<button class="btn small" id="newgroup">＋ New group</button>' : ''}</div>
+    ${d.chats.length ? `<div class="card list-rows chats">${d.chats.map((c) => `<a class="r chat-row ${c.unread ? 'new' : ''}" href="${c.group ? `#/group/${encodeURIComponent(c.group.id)}` : `#/chat/${encodeURIComponent(c.friend.id)}`}">
+        ${c.group ? '<span class="avatar grp" aria-hidden="true">👥</span>' : `<span class="avatar">${esc(initials(c.friend.name))}</span>`}
+        <span class="n"><span class="top"><b>${esc(c.group ? c.group.title : c.friend.name)}</b>${c.last ? `<span class="small muted">${ago(c.last.at)}</span>` : ''}</span>
           <span class="small ${c.unread ? '' : 'muted'} last">${c.last ? esc(c.last.text) : 'Say hi, or share a find'}</span></span>
         ${c.unread ? `<span class="pill">${c.unread}</span>` : ''}</a>`).join('')}</div>`
       : '<div class="empty"><b>No chats yet</b>Add friends to chat and share good finds. <a href="#/friends">Add friends</a></div>'}
     <div id="pymk"></div>
     <p class="small muted center" style="margin-top:14px">Only friends can message you. <a href="#/friends">My friends</a></p>`;
   suggestions($('#pymk'), () => { invalidate(); chatsPage(); });
+  $('#newgroup')?.addEventListener('click', () => newGroupSheet());
 }
 
 let poll = null;
@@ -524,6 +530,288 @@ export async function chatPage(friendId) {
     }
     const bub = e.target.closest('.bubble[data-msg]');
     if (bub && !e.target.closest('a, button')) messageMenu(msgs.get(bub.dataset.msg), friend, () => draw(true));
+  };
+}
+
+// ---------- Group chats (3 Dec) ----------
+// Chats → New group: pick 2+ friends (and a name if you like). Anyone in the group can share products, rename it,
+// add their own friends, and send other members a friend request. Leaving is from the ••• menu.
+const groupMemberAction = (p, gid) => ({
+  none: `<button type="button" class="btn small" data-befriend="${ctx.esc(p.id)}">Add friend</button>`,
+  they_requested: `<button type="button" class="btn small" data-befriend="${ctx.esc(p.id)}">Accept</button>`,
+  requested: '<span class="small muted">Request sent</span>',
+  friends: `<a class="btn small light" href="#/chat/${encodeURIComponent(p.id)}">Chat</a>`,
+  self: '<span class="small muted">You</span>',
+  you_blocked: '<span class="small muted">Blocked</span>',
+}[p.status] || '');
+
+async function befriendMember(gid, person, after) {
+  const { api, toast } = ctx;
+  try {
+    const r = await api(`/api/groups/${encodeURIComponent(gid)}/members/${encodeURIComponent(person.id)}/friend`, { method: 'POST' });
+    person.status = r.status === 'friends' ? 'friends' : 'requested';
+    invalidate(); refreshBadge();
+    toast(r.status === 'friends' ? `You and ${person.name} are now friends` : `Request sent to ${person.name}`);
+    after?.();
+  } catch (e) { toast(e.message); }
+}
+
+/** Chats → ＋ New group. */
+async function newGroupSheet() {
+  const { sheet, esc, api, toast } = ctx;
+  const s = await socialData(true).catch(() => null);
+  const friends = s?.friends || [];
+  sheet(`<h3>New group</h3>
+    ${friends.length >= 2 ? `<form id="ng-f">
+      <input name="name" maxlength="40" placeholder="Group name (optional)" style="width:100%;margin:0 0 8px">
+      <div class="card list-rows friends-pick">${friends.map((f) => `<label class="r friend"><span class="avatar">${esc(initials(f.name))}</span><span class="n"><b>${esc(f.name)}</b><span class="small muted">User ID: ${esc(f.handle || '')}</span></span><input type="checkbox" name="to" value="${esc(f.id)}"></label>`).join('')}</div>
+      <button class="btn" style="width:100%;margin-top:8px" disabled>Choose at least 2 friends</button>
+      <p class="small muted" style="margin:8px 0 0">Everyone in the group sees the messages and products shared there. Members who aren't friends yet can add each other from the group.</p></form>`
+      : '<div class="empty" style="margin:0"><b>Add a couple of friends first</b>A group needs at least 2 of your friends. <a href="#/friends">Add friends</a></div>'}`);
+  const f = $('#ng-f');
+  if (!f) return;
+  const btn = f.querySelector('button');
+  f.addEventListener('change', () => {
+    const n = f.querySelectorAll('input[name=to]:checked').length;
+    btn.disabled = n < 2;
+    btn.textContent = n < 2 ? 'Choose at least 2 friends' : `Start group with ${n} friends`;
+  });
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    const members = [...f.querySelectorAll('input[name=to]:checked')].map((x) => x.value);
+    if (members.length < 2 || btn.dataset.busy) return;
+    btn.dataset.busy = '1'; btn.disabled = true;
+    try {
+      const r = await api('/api/groups', { method: 'POST', body: { members, name: f.name.value } });
+      invalidate(); $('#sheet').hidden = true;
+      window.fwGo(`#/group/${encodeURIComponent(r.id)}`);
+    } catch (err) { toast(err.message); delete btn.dataset.busy; btn.disabled = false; }
+  };
+}
+
+export async function groupPage(gid) {
+  const { app, esc, api, toast } = ctx;
+  stopPoll();
+  app.innerHTML = '<p class="muted">Loading…</p>';
+  let d;
+  try { d = await api(`/api/groups/${encodeURIComponent(gid)}?read=1`); }
+  catch (e) { app.innerHTML = `<div class="empty"><b>Can't open this group</b>${esc(e.message)}<p><a href="#/chats">Chats</a></p></div>`; return; }
+  const hash = location.hash;
+  let group = d.group;
+  const msgs = new Map(d.messages.map((m) => [m.id, m]));
+  let lastAt = d.now;
+  app.innerHTML = `<div class="chat-head"><span class="avatar grp" aria-hidden="true">👥</span>
+      <button type="button" class="t grp-title" aria-label="Group name, tap to rename"><b id="gtitle"></b><span class="small muted" id="gcount"></span></button>
+      <button class="linkbtn chat-menu" aria-label="Group options">•••</button></div>
+    <div class="chat-log" id="log" aria-live="polite">${d.more ? '<button class="linkbtn small older" id="older">Show earlier messages</button>' : ''}<div id="msgs"></div></div>
+    <form class="chat-compose" id="compose">
+      <button type="button" class="plus" id="pick" aria-label="Share a product or add people">＋</button>
+      <textarea name="t" rows="1" maxlength="500" placeholder="Message the group" aria-label="Message"></textarea>
+      <button class="send" aria-label="Send"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 20l18-8L3 4v6l12 2-12 2z"/></svg></button>
+    </form>`;
+  document.body.classList.add('on-chat');
+  addEventListener('fw:navigate', () => document.body.classList.remove('on-chat'), { once: true });
+  const head = () => { $('#gtitle').textContent = group.title; $('#gcount').textContent = `${group.members.length} people · tap to rename`; };
+  head();
+  const box = $('#msgs');
+  const nearBottom = () => window.innerHeight + window.scrollY >= document.body.scrollHeight - 120;
+  const draw = (keepScroll) => {
+    const atBottom = !keepScroll || nearBottom();
+    const list = [...msgs.values()].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    let prev = null;
+    box.innerHTML = list.map((m) => {
+      const gap = !prev || Date.parse(m.createdAt) - Date.parse(prev.createdAt) > 3600e3 ? `<div class="chat-time">${when(m.createdAt)}</div>` : '';
+      // The sender's name shows on the first of a run of their messages.
+      const showName = !m.mine && m.kind !== 'event' && (gap || !prev || prev.from?.id !== m.from.id || prev.kind === 'event');
+      prev = m;
+      return gap + groupBubble(m, showName);
+    }).join('');
+    ctx.refreshHearts?.();
+    if (atBottom) requestAnimationFrame(() => window.scrollTo(0, document.body.scrollHeight));
+  };
+  draw();
+  invalidate(); refreshBadge();
+  const tick = async () => {
+    if (location.hash !== hash || document.hidden) return;
+    try {
+      const r = await api(`/api/groups/${encodeURIComponent(gid)}?after=${encodeURIComponent(lastAt)}&read=1`);
+      if (location.hash !== hash) return;
+      lastAt = r.now;
+      let changed = r.group.title !== group.title || r.group.members.length !== group.members.length;
+      group = r.group; head();
+      for (const m of r.messages) { if (!msgs.has(m.id)) changed = true; msgs.set(m.id, m); }
+      for (const m of msgs.values()) {
+        if (Date.parse(m.createdAt) < Date.now() - 14 * 86400e3 || !m.reactions) continue;
+        const rx = r.reactions?.[m.id] || { mine: null, counts: {} };
+        if (JSON.stringify(rx) !== JSON.stringify(m.reactions)) { m.reactions = rx; changed = true; }
+      }
+      if (changed) draw(true);
+      if (r.messages.some((m) => !m.mine)) { invalidate(); refreshBadge(); }
+    } catch (e) { if (e.message && /not in this group/.test(e.message)) { stopPoll(); window.fwGo('#/chats', { replace: true }); } }
+  };
+  poll = setInterval(tick, 4000);
+  const ta = $('#compose textarea');
+  const grow = () => { ta.style.height = 'auto'; ta.style.height = Math.min(120, ta.scrollHeight) + 'px'; };
+  ta.addEventListener('input', grow);
+  ta.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && matchMedia('(hover: hover)').matches) { e.preventDefault(); $('#compose').requestSubmit(); } });
+  const send = async (payload) => {
+    const r = await api(`/api/groups/${encodeURIComponent(gid)}`, { method: 'POST', body: payload });
+    msgs.set(r.message.id, r.message); draw();
+  };
+  $('#compose').onsubmit = async (e) => {
+    e.preventDefault();
+    const text = ta.value.trim();
+    if (!text) return;
+    const btn = $('#compose .send');
+    if (btn.disabled) return;
+    btn.disabled = true;
+    try { await send({ text }); ta.value = ''; grow(); } catch (err) { toast(err.message); } finally { btn.disabled = false; ta.focus(); }
+  };
+  const reload = () => tick();
+  $('#pick').onclick = () => {
+    ctx.sheet(`<div class="card menu">
+      <button data-act="prod"><span class="ic">🛒</span><span>Share a product<span class="sub">From My List</span></span></button>
+      <button data-act="add"><span class="ic">➕</span><span>Add people<span class="sub">Bring more of your friends in</span></span></button></div>`);
+    $('#sheet [data-act=prod]').onclick = () => pickFromList(group, (p, note) => send({ product_id: p.id, text: note }));
+    $('#sheet [data-act=add]').onclick = () => addPeopleSheet(group, reload);
+  };
+  $('.grp-title').onclick = () => renameSheet(group, reload);
+  $('.chat-menu').onclick = () => groupMenu(group, reload);
+  $('#older')?.addEventListener('click', async (e) => {
+    const first = [...msgs.values()].sort((a, b) => a.createdAt.localeCompare(b.createdAt))[0];
+    const r = await api(`/api/groups/${encodeURIComponent(gid)}?before=${encodeURIComponent(first.createdAt)}`).catch((err) => { toast(err.message); return null; });
+    if (!r) return;
+    for (const m of r.messages) msgs.set(m.id, m);
+    if (!r.more) e.target.remove();
+    const h = document.body.scrollHeight;
+    draw(true);
+    window.scrollTo(0, document.body.scrollHeight - h);
+  });
+  $('#log').onclick = async (e) => {
+    const rb = e.target.closest('[data-react]');
+    if (rb) {
+      e.preventDefault();
+      const m = msgs.get(rb.dataset.msg);
+      const old = m.reactions.mine;
+      const emoji = old === rb.dataset.react ? null : rb.dataset.react;
+      try {
+        await api(`/api/chat-messages/${encodeURIComponent(m.id)}/react`, { method: 'POST', body: { emoji } });
+        const c = m.reactions.counts;
+        if (old) c[old] = Math.max(0, (c[old] || 1) - 1);
+        if (emoji) c[emoji] = (c[emoji] || 0) + 1;
+        m.reactions.mine = emoji; draw(true);
+      } catch (err) { toast(err.message); }
+      return;
+    }
+    const who = e.target.closest('[data-person]');
+    if (who) {
+      e.preventDefault();
+      const p = group.members.find((x) => x.id === who.dataset.person);
+      if (p) personSheet(group, p, reload);
+      return;
+    }
+    const bub = e.target.closest('.bubble[data-msg]');
+    if (bub && !e.target.closest('a, button')) {
+      const m = msgs.get(bub.dataset.msg);
+      if (!m || m.deleted) return;
+      if (m.mine) messageMenu(m, { name: 'Everyone in the group' }, () => draw(true));
+      else reportSheet(m.from, m.id);
+    }
+  };
+}
+
+function groupBubble(m, showName) {
+  const { esc, RET, money, thumb } = ctx;
+  if (m.kind === 'event') return `<div class="chat-note">${esc(m.text || '')}</div>`;
+  const side = m.mine ? 'me' : 'them';
+  const name = showName ? `<button type="button" class="who small" data-person="${esc(m.from.id)}">${esc(m.from.name)}</button>` : '';
+  if (m.deleted) return `<div class="msg ${side}">${name}<div class="bubble gone">Message deleted</div></div>`;
+  if (m.kind === 'product' && m.best) {
+    const b = m.best, save = saveOf(b);
+    const card = `<a class="chat-prod" href="#/p/${encodeURIComponent(b.id)}">${thumb(b)}<span class="n"><b>${esc(m.product.name)}</b>
+        <span class="small"><span class="ret ${b.retailer}">${RET[b.retailer] || b.retailer}</span> <b class="num">${money(b.effective)}</b>${b.was && save ? ` <s class="muted num">${money(b.was)}</s>` : ''}</span>
+        ${save ? `<span class="save-line num">Save ${money(save)}</span>` : ''}${m.stores > 1 ? `<span class="small muted">Cheapest of ${m.stores} stores today</span>` : ''}</span></a>`;
+    const add = m.mine ? '' : `<button type="button" class="chat-add" data-heart="${esc(b.id)}"><span class="off">＋ Add to My List</span><span class="on">✓ On your list</span></button>`;
+    const counts = m.reactions?.counts || {};
+    const reacts = m.mine
+      ? (Object.values(counts).some((n) => n) ? `<div class="their-react">${REACT.filter(([k]) => counts[k]).map(([k, e, label]) => `${e} ${counts[k]} ${label.toLowerCase()}`).join(' · ')}</div>` : '')
+      : `<div class="reacts">${REACT.map(([k, e, label]) => `<button type="button" class="react ${m.reactions.mine === k ? 'on' : ''}" data-react="${k}" data-msg="${esc(m.id)}" aria-pressed="${m.reactions.mine === k}">${e} ${label}${counts[k] ? ` · ${counts[k]}` : ''}</button>`).join('')}</div>`;
+    ctx.state.products?.set(b.id, b);
+    return `<div class="msg ${side}">${name}<div class="bubble prod" data-msg="${esc(m.id)}"><span class="lbl small">${m.mine ? 'You shared' : 'Shared with the group'}</span>${card}${m.text ? `<div class="note">${esc(m.text)}</div>` : ''}${add}</div>${reacts}</div>`;
+  }
+  return `<div class="msg ${side}">${name}<div class="bubble" data-msg="${esc(m.id)}">${esc(m.text || '')}</div></div>`;
+}
+
+/** A member: their name, User ID and a way to become friends. */
+function personSheet(group, p, after) {
+  const { sheet, esc } = ctx;
+  sheet(`<div class="me-head"><span class="avatar big">${esc(initials(p.name))}</span><div><b>${esc(p.name)}</b><div class="small muted">User ID: ${esc(p.handle || '')}</div></div><span class="spacer"></span>${groupMemberAction(p, group.id)}</div>
+    ${p.status === 'none' ? `<p class="small muted">You're both in “${esc(group.title)}”. ${esc(p.name)} still decides whether to accept.</p>` : ''}`);
+  $('#sheet [data-befriend]')?.addEventListener('click', () => befriendMember(group.id, p, () => { personSheet(group, p, after); after?.(); }));
+}
+
+/** ••• in a group: members (add each other as friends), rename, add people, leave. */
+function groupMenu(group, after) {
+  const { sheet, esc, api, toast } = ctx;
+  const row = (p) => `<div class="r friend"><span class="avatar">${esc(initials(p.name))}</span><span class="n"><b>${esc(p.name)}</b><span class="small muted">User ID: ${esc(p.handle || '')}</span></span>${groupMemberAction(p, group.id)}</div>`;
+  sheet(`<h3>${esc(group.title)}</h3>
+    <h4 class="pick-h">${group.members.length} people</h4>
+    <div class="card list-rows grp-members">${group.members.map(row).join('')}</div>
+    <div class="card menu" style="margin-top:10px">
+      <button data-act="rename"><span class="ic">✏️</span><span>Rename group<span class="sub">Everyone in the group sees the new name</span></span></button>
+      <button data-act="add"><span class="ic">➕</span><span>Add people<span class="sub">Bring more of your friends in</span></span></button>
+      <button data-act="leave"><span class="ic">🚪</span><span>Leave group<span class="sub">You stop getting its messages</span></span></button></div>`);
+  $('#sheet .grp-members').onclick = (e) => {
+    const b = e.target.closest('[data-befriend]');
+    if (!b || b.disabled) return;
+    b.disabled = true;
+    const p = group.members.find((x) => x.id === b.dataset.befriend);
+    befriendMember(group.id, p, () => { groupMenu(group, after); after?.(); });
+  };
+  $('#sheet [data-act=rename]').onclick = () => renameSheet(group, after);
+  $('#sheet [data-act=add]').onclick = () => addPeopleSheet(group, after);
+  $('#sheet [data-act=leave]').onclick = async () => {
+    if (!confirm(`Leave “${group.title}”? You can be added back by a member.`)) return;
+    try { await api(`/api/groups/${encodeURIComponent(group.id)}/leave`, { method: 'POST' }); invalidate(); $('#sheet').hidden = true; toast('You left the group'); window.fwGo('#/chats', { replace: true }); }
+    catch (e) { toast(e.message); }
+  };
+}
+
+function renameSheet(group, after) {
+  const { sheet, esc, api, toast } = ctx;
+  sheet(`<h3>Group name</h3><form id="rn-f" class="row" style="gap:8px"><input name="n" maxlength="40" value="${esc(group.name || '')}" placeholder="${esc(group.members.filter((m) => m.status !== 'self').map((m) => m.name).slice(0, 3).join(', '))}" style="flex:1"><button class="btn">Save</button></form>
+    <p class="small muted">Everyone in the group sees the new name. Leave it empty to show the members' names.</p>`);
+  const f = $('#rn-f');
+  setTimeout(() => f.n.focus(), 50);
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    try {
+      const r = await api(`/api/groups/${encodeURIComponent(group.id)}`, { method: 'PUT', body: { name: f.n.value } });
+      group.name = r.name; $('#sheet').hidden = true; invalidate(); toast('Group renamed'); after?.();
+    } catch (err) { toast(err.message); }
+  };
+}
+
+async function addPeopleSheet(group, after) {
+  const { sheet, esc, api, toast } = ctx;
+  const s = await socialData(true).catch(() => null);
+  const inGroup = new Set(group.members.map((m) => m.id));
+  const friends = (s?.friends || []).filter((f) => !inGroup.has(f.id));
+  sheet(`<h3>Add people</h3>
+    ${friends.length ? `<form id="ap-f"><div class="card list-rows friends-pick">${friends.map((f) => `<label class="r friend"><span class="avatar">${esc(initials(f.name))}</span><span class="n"><b>${esc(f.name)}</b><span class="small muted">User ID: ${esc(f.handle || '')}</span></span><input type="checkbox" name="to" value="${esc(f.id)}"></label>`).join('')}</div>
+      <button class="btn" style="width:100%;margin-top:8px">Add to group</button>
+      <p class="small muted" style="margin:8px 0 0">They'll see the whole conversation, including earlier messages.</p></form>`
+      : '<div class="empty" style="margin:0"><b>All your friends are already here</b>You can add your own friends. Others in the group can add theirs.</div>'}`);
+  const f = $('#ap-f');
+  if (f) f.onsubmit = async (e) => {
+    e.preventDefault();
+    const ids = [...f.querySelectorAll('input[name=to]:checked')].map((x) => x.value);
+    if (!ids.length) { toast('Choose at least one friend'); return; }
+    const btn = f.querySelector('button');
+    if (btn.disabled) return;
+    btn.disabled = true;
+    try { const r = await api(`/api/groups/${encodeURIComponent(group.id)}/members`, { method: 'POST', body: { ids } }); $('#sheet').hidden = true; invalidate(); toast(r.added === 1 ? 'Added' : `Added ${r.added} people`); after?.(); }
+    catch (err) { toast(err.message); btn.disabled = false; }
   };
 }
 

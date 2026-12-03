@@ -17,6 +17,7 @@ import { notify } from './push.js';
 import { registerBrandRoutes } from './brands-api.js';
 import { registerShareRoutes } from './share-api.js';
 import { registerChatRoutes } from './chat-api.js';
+import { registerGroupRoutes } from './group-api.js';
 import * as servo from './servo.js';
 import { VERIFY_TTL_MS, checkProduct, applyLive, plausible } from './live-price.js';
 import { ZYTE_MONTHLY_STOP_USD } from './budget.js';
@@ -1588,7 +1589,8 @@ route('GET', '/api/social', async ({ env, user }) => {
   }
   const unseen = await env.DB.prepare('SELECT COUNT(*) AS n FROM shares WHERE to_user = ? AND seen_at IS NULL').bind(me.id).first();
   const unreadChats = await chat.unreadChats(env, me.id).catch(() => 0);
-  return json({ me: { id: me.id, name: me.name, handle: me.handle, code: me.friend_code }, ...out, unseenShares: unseen.n, unreadChats });
+  const groups = await chat.myGroups(env, me.id).catch(() => []);
+  return json({ me: { id: me.id, name: me.name, handle: me.handle, code: me.friend_code }, ...out, groups, unseenShares: unseen.n, unreadChats });
 });
 
 route('PUT', '/api/social/handle', async ({ env, user, request }) => {
@@ -2158,12 +2160,15 @@ registerBrandRoutes({ route, json, HttpError, body, nowIso, uid, selectIn, COLS,
 // Chats between friends (social loop P1, 3 Dec): shared/chat-api.js. Fills in chat.unreadChats and chat.onListAdd.
 const chat = { route, json, HttpError, body, nowIso, uid, COLS, pub, ACT, sortOffers, ensureSocial, requestFriend, notify };
 registerChatRoutes(chat);
+// Group chats (3 Dec): shared/group-api.js, on top of the chat helpers.
+registerGroupRoutes(chat);
 /** A removed or merged-away tester's chats go (friendships end either way). */
 function chatCleanup(db, id) {
   return [
     db.prepare('DELETE FROM chat_reactions WHERE user_id = ? OR message_id IN (SELECT id FROM chat_messages WHERE from_user = ? OR to_user = ?)').bind(id, id, id),
     db.prepare('DELETE FROM chat_messages WHERE from_user = ? OR to_user = ?').bind(id, id),
     db.prepare('DELETE FROM chat_reads WHERE user_id = ?').bind(id),
+    db.prepare('DELETE FROM chat_group_members WHERE user_id = ?').bind(id),
     db.prepare('DELETE FROM share_link_views WHERE user_id = ? OR owner_id = ?').bind(id, id),
     db.prepare('DELETE FROM friend_suggest_hidden WHERE user_id = ? OR other_id = ?').bind(id, id),
   ];

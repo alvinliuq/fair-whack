@@ -1394,3 +1394,14 @@ body.on-chat { padding-bottom: calc(72px + var(--safe-b)); }
 .contact-card .n { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .contact-st { margin-top: 8px; text-align: center; font-size: 13px; font-weight: 600; color: var(--ink-3); }
 a.chat-add { text-align: center; text-decoration: none; }
+
+/* Group chats (3 Dec) */
+.chats-head { align-items: center; gap: 8px; }
+.chats-head h1 { margin-right: auto; }
+.avatar.grp { background: var(--lilac-soft); font-size: 17px; }
+.chat-head .grp-title { border: 0; background: none; padding: 0; text-align: left; font: inherit; color: inherit; cursor: pointer; }
+.chat-head .grp-title b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.msg .who { border: 0; background: none; padding: 0 6px 2px; font-size: 12px; font-weight: 700; color: var(--grape-d); cursor: pointer; }
+.pick-h { margin: 10px 2px 6px; font-size: 13px; color: var(--ink-2); }
+.grp-members { padding: 0 12px; max-height: 40dvh; overflow: auto; }
+.grp-members .r.friend { gap: 10px; }

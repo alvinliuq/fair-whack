@@ -1,0 +1,291 @@
+// Group chats (3 Dec): several friends in one chat, built around products like the 1:1 chats.
+// Registered from shared/api.js after registerChatRoutes (uses its helpers on `d`).
+//
+// Rules:
+//   - Anyone starts a group with at least 2 of their friends (3+ people). Members can add more of THEIR friends.
+//   - Any member can rename the group (empty name = shown as the members' names) or leave it. The last one out
+//     deletes it.
+//   - Members don't have to be friends with each other: each can send any other member a friend request from the
+//     group (the other person still accepts). Messages from someone you blocked are hidden from you.
+//   - Shared products, reactions (👍 🛒 ✅ with counts), deleting your own message and reporting work as in 1:1 chats.
+//   - Pushes are spaced out per person per group, like 1:1 chats.
+const PAGE = 50;
+const TEXT_MAX = 500;
+const NAME_MAX = 40;
+const MAX_MEMBERS = 50;
+
+export function registerGroupRoutes(d) {
+  const { route, json, HttpError, body, nowIso, uid, ensureSocial, requestFriend, notify } = d;
+  const pairOf = (x, y) => (x < y ? `${x}|${y}` : `${y}|${x}`);
+  const gpair = (id) => `g:${id}`;
+
+  /** The group, if I'm in it. */
+  async function groupMember(env, groupId, me) {
+    const g = await env.DB.prepare(`SELECT g.* FROM chat_groups g JOIN chat_group_members m ON m.group_id = g.id AND m.user_id = ? WHERE g.id = ?`).bind(me, groupId).first();
+    if (!g) throw new HttpError(404, 'You are not in this group');
+    return g;
+  }
+  d.groupMember = groupMember;
+
+  async function members(env, groupId) {
+    return (await env.DB.prepare(`SELECT u.id, u.name, u.handle, m.joined_at, m.added_by FROM chat_group_members m JOIN users u ON u.id = m.user_id
+        WHERE m.group_id = ? ORDER BY m.joined_at, u.name`).bind(groupId).all()).results;
+  }
+
+  /** Where I stand with each person (same words as contact cards). */
+  async function statuses(env, me, ids) {
+    const out = new Map();
+    for (const id of ids) {
+      if (id === me) { out.set(id, 'self'); continue; }
+      const f = await env.DB.prepare('SELECT status, requested_by, blocked_by FROM friendships WHERE pair = ?').bind(pairOf(me, id)).first();
+      out.set(id, !f ? 'none' : f.status === 'accepted' ? 'friends' : f.status === 'blocked' ? (f.blocked_by === me ? 'you_blocked' : 'none')
+        : f.requested_by === me ? 'requested' : 'they_requested');
+    }
+    return out;
+  }
+
+  /** The name shown: the group's name, or the other members' names. */
+  const titleOf = (g, list, me) => {
+    if (g.name) return g.name;
+    const others = list.filter((u) => u.id !== me).map((u) => u.name);
+    if (!others.length) return 'Just you';
+    return others.length <= 3 ? others.join(', ') : `${others.slice(0, 3).join(', ')} +${others.length - 3}`;
+  };
+
+  async function blockedByMe(env, me) {
+    return new Set((await env.DB.prepare("SELECT a, b FROM friendships WHERE status = 'blocked' AND blocked_by = ? AND (a = ? OR b = ?)").bind(me, me, me).all()).results
+      .map((r) => (r.a === me ? r.b : r.a)));
+  }
+
+  async function messagesOut(env, me, rows, names) {
+    const prods = await d.chatProducts(env, rows.map((r) => r.product_id));
+    const reacts = await d.chatReactions(env, rows.map((r) => r.id));
+    return rows.map((r) => {
+      const rs = reacts.get(r.id) || [];
+      const counts = {};
+      for (const x of rs) counts[x.emoji] = (counts[x.emoji] || 0) + 1;
+      return {
+        id: r.id, kind: r.kind, mine: r.from_user === me, from: { id: r.from_user, name: names.get(r.from_user) || 'Someone' },
+        text: r.deleted_at ? null : r.body, deleted: !!r.deleted_at, createdAt: r.created_at,
+        ...(r.product_id && !r.deleted_at ? prods.get(r.product_id) || {} : {}),
+        reactions: { mine: rs.find((x) => x.user_id === me)?.emoji || null, counts },
+      };
+    });
+  }
+
+  /** Every name that can appear as a sender (members, and people who have left). */
+  async function senderNames(env, rows, list) {
+    const names = new Map(list.map((u) => [u.id, u.name]));
+    for (const id of new Set(rows.map((r) => r.from_user))) {
+      if (names.has(id)) continue;
+      const u = await env.DB.prepare('SELECT name FROM users WHERE id = ?').bind(id).first();
+      if (u) names.set(id, u.name);
+    }
+    return names;
+  }
+
+  async function addEvent(env, groupId, from, text) {
+    const id = uid(), at = nowIso();
+    await env.DB.prepare("INSERT INTO chat_messages (id, pair, from_user, to_user, kind, body, created_at) VALUES (?, ?, ?, ?, 'event', ?, ?)")
+      .bind(id, gpair(groupId), from, gpair(groupId), text, at).run();
+    await env.DB.prepare('UPDATE chat_groups SET updated_at = ? WHERE id = ?').bind(at, groupId).run();
+    return at;
+  }
+
+  const listNames = (xs) => (xs.length <= 1 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}`);
+
+  /** Only my accepted friends can be put into a group by me. */
+  async function myFriends(env, me, ids) {
+    const out = [];
+    for (const id of ids) {
+      if (id === me) continue;
+      const u = await env.DB.prepare(`SELECT u.id, u.name FROM friendships f JOIN users u ON u.id = ? WHERE f.pair = ? AND f.status = 'accepted'`).bind(id, pairOf(me, id)).first();
+      if (u) out.push(u);
+    }
+    return out;
+  }
+
+  async function pushGroup(env, groupId, fromId, title, text) {
+    for (const u of await members(env, groupId)) {
+      if (u.id === fromId) continue;
+      await d.pushChat(env, u.id, gpair(groupId), title, text, fromId, `/#/group/${encodeURIComponent(groupId)}`);
+    }
+  }
+
+  // ----- used by /api/chats and /api/social -----
+  d.groupChatRows = async (env, me) => {
+    const groups = (await env.DB.prepare(`SELECT g.* FROM chat_groups g JOIN chat_group_members m ON m.group_id = g.id WHERE m.user_id = ?`).bind(me).all()).results;
+    const out = [];
+    for (const g of groups) {
+      const list = await members(env, g.id);
+      const last = await env.DB.prepare(`SELECT m.*, p.name AS pname, u.name AS fname FROM chat_messages m LEFT JOIN retailer_product p ON p.id = m.product_id
+          LEFT JOIN users u ON u.id = m.from_user WHERE m.pair = ? ORDER BY m.created_at DESC LIMIT 1`).bind(gpair(g.id)).first();
+      const unread = (await env.DB.prepare(`SELECT COUNT(*) AS n FROM chat_messages m LEFT JOIN chat_reads r ON r.user_id = ? AND r.pair = m.pair
+          WHERE m.pair = ? AND m.from_user <> ? AND m.deleted_at IS NULL AND m.created_at > COALESCE(r.read_at, '')`).bind(me, gpair(g.id), me).first()).n;
+      let text = null;
+      if (last) {
+        const who = last.from_user === me ? 'You' : (last.fname || 'Someone').split(' ')[0];
+        text = last.deleted_at ? 'Message deleted' : last.kind === 'event' ? last.body
+          : last.kind === 'product' ? `${who} shared: ${last.pname || 'a product'}` : `${who}: ${last.body || ''}`;
+      }
+      out.push({ group: { id: g.id, name: g.name, title: titleOf(g, list, me), count: list.length },
+        last: last ? { text, at: last.created_at, kind: last.kind } : null, unread, at: last?.created_at || g.updated_at });
+    }
+    return out;
+  };
+  d.unreadGroups = async (env, me) => (await env.DB.prepare(`SELECT COUNT(*) AS n FROM chat_messages m
+      JOIN chat_group_members g ON 'g:' || g.group_id = m.pair AND g.user_id = ?
+      LEFT JOIN chat_reads r ON r.user_id = ? AND r.pair = m.pair
+      WHERE m.pair LIKE 'g:%' AND m.from_user <> ? AND m.deleted_at IS NULL AND m.created_at > COALESCE(r.read_at, '')`).bind(me, me, me).first()).n;
+  /** My groups, for the share sheet. */
+  d.myGroups = async (env, me) => (await d.groupChatRows(env, me)).sort((a, b) => String(b.at).localeCompare(String(a.at)))
+    .map((c) => ({ id: c.group.id, title: c.group.title, count: c.group.count }));
+
+  // ----- routes -----
+  /** Start a group with some of my friends ({ members: [ids], name? }). */
+  route('POST', '/api/groups', async ({ env, user, request }) => {
+    const me = await ensureSocial(env, user);
+    const b = await body(request);
+    const ids = [...new Set((Array.isArray(b.members) ? b.members : []).map(String))].slice(0, MAX_MEMBERS - 1);
+    const friends = await myFriends(env, me.id, ids);
+    if (friends.length < 2) throw new HttpError(400, 'Choose at least 2 friends for a group');
+    const name = String(b.name || '').trim().replace(/\s+/g, ' ').slice(0, NAME_MAX) || null;
+    const id = uid(), at = nowIso();
+    await env.DB.batch([
+      env.DB.prepare('INSERT INTO chat_groups (id, name, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?)').bind(id, name, me.id, at, at),
+      env.DB.prepare('INSERT INTO chat_group_members (group_id, user_id, added_by, joined_at) VALUES (?, ?, ?, ?)').bind(id, me.id, me.id, at),
+      ...friends.map((f) => env.DB.prepare('INSERT INTO chat_group_members (group_id, user_id, added_by, joined_at) VALUES (?, ?, ?, ?)').bind(id, f.id, me.id, at)),
+    ]);
+    await addEvent(env, id, me.id, `${me.name} started the group${name ? ` “${name}”` : ''} with ${listNames(friends.map((f) => f.name))}`);
+    await env.DB.prepare(`INSERT INTO chat_reads (user_id, pair, read_at) VALUES (?, ?, ?) ON CONFLICT(user_id, pair) DO UPDATE SET read_at = excluded.read_at`).bind(me.id, gpair(id), nowIso()).run();
+    await pushGroup(env, id, me.id, `${me.name} added you to a group`, name || `With ${listNames(friends.map((f) => f.name))}`);
+    return json({ ok: true, id });
+  });
+
+  /** One group chat: like GET /api/chats/:id (?after= polling, ?before= older, ?read=1), plus the members. */
+  route('GET', '/api/groups/:id', async ({ env, user, url, params }) => {
+    const me = user.id;
+    const g = await groupMember(env, params.id, me);
+    const pair = gpair(g.id);
+    const after = url.searchParams.get('after'), before = url.searchParams.get('before');
+    let rows;
+    if (after) rows = (await env.DB.prepare('SELECT * FROM chat_messages WHERE pair = ? AND created_at > ? ORDER BY created_at LIMIT 100').bind(pair, after).all()).results;
+    else rows = (await env.DB.prepare(`SELECT * FROM chat_messages WHERE pair = ? ${before ? 'AND created_at < ?' : ''} ORDER BY created_at DESC LIMIT ${PAGE + 1}`)
+      .bind(...(before ? [pair, before] : [pair])).all()).results.reverse();
+    const more = !after && rows.length > PAGE;
+    if (more) rows = rows.slice(1);
+    const blocked = await blockedByMe(env, me);
+    rows = rows.filter((r) => !blocked.has(r.from_user));
+    const list = await members(env, g.id);
+    const st = await statuses(env, me, list.map((u) => u.id));
+    const messages = await messagesOut(env, me, rows, await senderNames(env, rows, list));
+    let reactions;
+    if (after) {
+      // Recent messages' reactions, so counts stay current while the chat is open.
+      const recent = (await env.DB.prepare(`SELECT r.message_id, r.user_id, r.emoji FROM chat_reactions r JOIN chat_messages m ON m.id = r.message_id
+          WHERE m.pair = ? AND m.created_at > ?`).bind(pair, new Date(Date.now() - 14 * 86400e3).toISOString()).all()).results;
+      reactions = {};
+      for (const r of recent) {
+        const x = (reactions[r.message_id] = reactions[r.message_id] || { mine: null, counts: {} });
+        if (r.user_id === me) x.mine = r.emoji;
+        x.counts[r.emoji] = (x.counts[r.emoji] || 0) + 1;
+      }
+    }
+    if (url.searchParams.get('read') === '1') {
+      await env.DB.prepare(`INSERT INTO chat_reads (user_id, pair, read_at) VALUES (?, ?, ?) ON CONFLICT(user_id, pair) DO UPDATE SET read_at = excluded.read_at`).bind(me, pair, nowIso()).run();
+    }
+    return json({
+      group: { id: g.id, name: g.name, title: titleOf(g, list, me), createdBy: g.created_by,
+        members: list.map((u) => ({ id: u.id, name: u.name, handle: u.handle, status: st.get(u.id) })) },
+      messages, more, reactions, now: nowIso(),
+    });
+  });
+
+  /** Send a text, or share a product ({ product_id, text }). */
+  route('POST', '/api/groups/:id', async ({ env, user, params, request }) => {
+    const me = await ensureSocial(env, user);
+    const g = await groupMember(env, params.id, me.id);
+    const b = await body(request);
+    const text = String(b.text || '').trim().slice(0, TEXT_MAX) || null;
+    let product = null;
+    if (b.product_id) {
+      product = await env.DB.prepare('SELECT id, name FROM retailer_product WHERE id = ?').bind(String(b.product_id)).first();
+      if (!product) throw new HttpError(404, 'Product not found');
+    }
+    if (!text && !product) throw new HttpError(400, 'Write a message');
+    await d.rateCheck(env, me.id);
+    const id = uid(), at = nowIso(), pair = gpair(g.id);
+    await env.DB.batch([
+      env.DB.prepare('INSERT INTO chat_messages (id, pair, from_user, to_user, kind, body, product_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+        .bind(id, pair, me.id, pair, product ? 'product' : 'text', text, product?.id || null, at),
+      env.DB.prepare('UPDATE chat_groups SET updated_at = ? WHERE id = ?').bind(at, g.id),
+      env.DB.prepare(`INSERT INTO chat_reads (user_id, pair, read_at) VALUES (?, ?, ?) ON CONFLICT(user_id, pair) DO UPDATE SET read_at = excluded.read_at`).bind(me.id, pair, at),
+    ]);
+    await pushGroup(env, g.id, me.id, g.name || 'Group chat', `${me.name}: ${product ? `shared ${product.name}${text ? ` “${text}”` : ''}` : text}`);
+    const [msg] = await messagesOut(env, me.id, [{ id, from_user: me.id, kind: product ? 'product' : 'text', body: text, product_id: product?.id || null, created_at: at }], new Map([[me.id, me.name]]));
+    return json({ ok: true, message: msg });
+  });
+
+  /** Rename ({ name }; empty = back to the members' names). Any member can. */
+  route('PUT', '/api/groups/:id', async ({ env, user, params, request }) => {
+    const g = await groupMember(env, params.id, user.id);
+    const name = String((await body(request)).name || '').trim().replace(/\s+/g, ' ').slice(0, NAME_MAX) || null;
+    if (name === g.name) return json({ ok: true, name });
+    await env.DB.prepare('UPDATE chat_groups SET name = ? WHERE id = ?').bind(name, g.id).run();
+    await addEvent(env, g.id, user.id, name ? `${user.name} named the group “${name}”` : `${user.name} removed the group name`);
+    return json({ ok: true, name });
+  });
+
+  /** Add some of my friends ({ ids }). */
+  route('POST', '/api/groups/:id/members', async ({ env, user, params, request }) => {
+    const g = await groupMember(env, params.id, user.id);
+    const b = await body(request);
+    const ids = [...new Set((Array.isArray(b.ids) ? b.ids : []).map(String))];
+    const inGroup = new Set((await members(env, g.id)).map((u) => u.id));
+    const add = (await myFriends(env, user.id, ids.filter((id) => !inGroup.has(id)))).slice(0, MAX_MEMBERS - inGroup.size);
+    if (!add.length) throw new HttpError(400, inGroup.size >= MAX_MEMBERS ? `A group can have up to ${MAX_MEMBERS} people` : 'Choose friends who aren’t in the group yet');
+    const at = nowIso();
+    await env.DB.batch(add.map((f) => env.DB.prepare('INSERT OR IGNORE INTO chat_group_members (group_id, user_id, added_by, joined_at) VALUES (?, ?, ?, ?)').bind(g.id, f.id, user.id, at)));
+    await addEvent(env, g.id, user.id, `${user.name} added ${listNames(add.map((f) => f.name))}`);
+    for (const f of add) await notify(env, f.id, { kind: 'chat', title: `${user.name} added you to a group`, body: g.name || 'Tap to say hi', url: `/#/group/${encodeURIComponent(g.id)}` });
+    return json({ ok: true, added: add.length });
+  });
+
+  /** Leave. The last one out deletes the group and its messages. */
+  route('POST', '/api/groups/:id/leave', async ({ env, user, params }) => {
+    const g = await groupMember(env, params.id, user.id);
+    await env.DB.batch([
+      env.DB.prepare('DELETE FROM chat_group_members WHERE group_id = ? AND user_id = ?').bind(g.id, user.id),
+      env.DB.prepare('DELETE FROM chat_reads WHERE user_id = ? AND pair = ?').bind(user.id, gpair(g.id)),
+    ]);
+    const left = await env.DB.prepare('SELECT COUNT(*) AS n FROM chat_group_members WHERE group_id = ?').bind(g.id).first();
+    if (!left.n) await deleteGroup(env, g.id);
+    else await addEvent(env, g.id, user.id, `${user.name} left the group`);
+    return json({ ok: true });
+  });
+
+  async function deleteGroup(env, id) {
+    await env.DB.batch([
+      env.DB.prepare('DELETE FROM chat_reactions WHERE message_id IN (SELECT id FROM chat_messages WHERE pair = ?)').bind(gpair(id)),
+      env.DB.prepare('DELETE FROM chat_messages WHERE pair = ?').bind(gpair(id)),
+      env.DB.prepare('DELETE FROM chat_reads WHERE pair = ?').bind(gpair(id)),
+      env.DB.prepare('DELETE FROM chat_group_members WHERE group_id = ?').bind(id),
+      env.DB.prepare('DELETE FROM chat_groups WHERE id = ?').bind(id),
+    ]);
+  }
+
+  /** Ask another member to be friends (they still accept). They're told which group it's from. */
+  route('POST', '/api/groups/:id/members/:uid/friend', async ({ env, user, params }) => {
+    const g = await groupMember(env, params.id, user.id);
+    const u = await env.DB.prepare('SELECT u.id, u.name, u.handle FROM chat_group_members m JOIN users u ON u.id = m.user_id WHERE m.group_id = ? AND m.user_id = ?').bind(g.id, params.uid).first();
+    if (!u) throw new HttpError(404, 'This person is not in the group');
+    const before = await env.DB.prepare('SELECT 1 FROM friendships WHERE pair = ?').bind(pairOf(user.id, u.id)).first();
+    const status = await requestFriend(env, user, u);
+    if (status === 'requested' && !before) {
+      const list = await members(env, g.id);
+      await env.DB.prepare(`UPDATE notifications SET body = ? WHERE id = (SELECT id FROM notifications WHERE user_id = ? AND kind = 'friend_request' AND shown_at IS NULL ORDER BY created_at DESC LIMIT 1)`)
+        .bind(`From the group “${titleOf(g, list, u.id)}” · Tap to accept or decline`, u.id).run();
+    }
+    return json({ ok: true, status });
+  });
+}

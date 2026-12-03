@@ -113,7 +113,8 @@ export function registerChatRoutes(d) {
   d.unreadChats = async (env, me) => (await env.DB.prepare(`SELECT COUNT(*) AS n FROM chat_messages m
       JOIN friendships f ON f.pair = m.pair AND f.status = 'accepted'
       LEFT JOIN chat_reads r ON r.user_id = ? AND r.pair = m.pair
-      WHERE m.to_user = ? AND m.deleted_at IS NULL AND m.created_at > COALESCE(r.read_at, '')`).bind(me, me).first()).n;
+      WHERE m.to_user = ? AND m.deleted_at IS NULL AND m.created_at > COALESCE(r.read_at, '')`).bind(me, me).first()).n
+    + (d.unreadGroups ? await d.unreadGroups(env, me) : 0);
 
   /** My chats: every friend, most recent conversation first. */
   route('GET', '/api/chats', async ({ env, user }) => {
@@ -129,7 +130,10 @@ export function registerChatRoutes(d) {
     const chats = friends.map((f) => {
       const m = last.get(f.pair);
       return { friend: { id: f.id, name: f.name, handle: f.handle }, last: m ? { text: preview(m, me, names), at: m.created_at, kind: m.kind } : null, unread: unread.get(f.pair) || 0, at: m?.created_at || f.updated_at };
-    }).sort((a, b) => (b.last ? 1 : 0) - (a.last ? 1 : 0) || String(b.at).localeCompare(String(a.at)));
+    });
+    // Group chats sit in the same list (shared/group-api.js).
+    if (d.groupChatRows) chats.push(...(await d.groupChatRows(env, me)));
+    chats.sort((a, b) => (b.last ? 1 : 0) - (a.last ? 1 : 0) || String(b.at).localeCompare(String(a.at)));
     return json({ chats });
   });
 
@@ -176,14 +180,16 @@ export function registerChatRoutes(d) {
   }
 
   /** Tell the other person, but not for every message: once per chat every few minutes while they haven't read it. */
-  async function pushChat(env, to, pair, title, bodyText, fromId) {
+  async function pushChat(env, to, pair, title, bodyText, fromId, url) {
     const r = await env.DB.prepare('SELECT read_at, last_push_at FROM chat_reads WHERE user_id = ? AND pair = ?').bind(to, pair).first();
     const lastPush = r?.last_push_at ? Date.parse(r.last_push_at) : 0;
     const readSince = r?.read_at && r.last_push_at && r.read_at > r.last_push_at;
     if (lastPush && Date.now() - lastPush < PUSH_GAP_MS && !readSince) return;
     await env.DB.prepare(`INSERT INTO chat_reads (user_id, pair, last_push_at) VALUES (?, ?, ?) ON CONFLICT(user_id, pair) DO UPDATE SET last_push_at = excluded.last_push_at`).bind(to, pair, nowIso()).run();
-    await notify(env, to, { kind: 'chat', title, body: bodyText, url: `/#/chat/${encodeURIComponent(fromId)}` });
+    await notify(env, to, { kind: 'chat', title, body: bodyText, url: url || `/#/chat/${encodeURIComponent(fromId)}` });
   }
+  // Shared with group chats (shared/group-api.js).
+  Object.assign(d, { chatProducts: products, chatReactions: reactionsFor, chatContacts: contacts, pushChat, rateCheck, preview });
 
   /** Send a text, or share a product into the chat ({ product_id, text }). */
   route('POST', '/api/chats/:id', async ({ env, user, params, request }) => {
@@ -264,9 +270,11 @@ export function registerChatRoutes(d) {
 
   /** React to a friend's message: like | want | bought, or null to take it back. */
   route('POST', '/api/chat-messages/:id/react', async ({ env, user, params, request }) => {
-    const m = await env.DB.prepare('SELECT * FROM chat_messages WHERE id = ? AND (from_user = ? OR to_user = ?)').bind(params.id, user.id, user.id).first();
+    const m = await env.DB.prepare(`SELECT * FROM chat_messages WHERE id = ? AND (from_user = ? OR to_user = ?
+        OR (pair LIKE 'g:%' AND EXISTS (SELECT 1 FROM chat_group_members g WHERE 'g:' || g.group_id = chat_messages.pair AND g.user_id = ?)))`).bind(params.id, user.id, user.id, user.id).first();
     if (!m || m.deleted_at) throw new HttpError(404, 'Not found');
-    await friendOf(env, user.id, m.from_user === user.id ? m.to_user : m.from_user);
+    if (m.pair.startsWith('g:')) await d.groupMember(env, m.pair.slice(2), user.id);
+    else await friendOf(env, user.id, m.from_user === user.id ? m.to_user : m.from_user);
     const emoji = (await body(request)).emoji;
     if (emoji == null) await env.DB.prepare('DELETE FROM chat_reactions WHERE message_id = ? AND user_id = ?').bind(m.id, user.id).run();
     else {
@@ -297,7 +305,8 @@ export function registerChatRoutes(d) {
     if (!them || them.id === user.id) throw new HttpError(404, 'Not found');
     let messageId = null;
     if (b.message_id) {
-      const m = await env.DB.prepare('SELECT id FROM chat_messages WHERE id = ? AND from_user = ? AND to_user = ?').bind(String(b.message_id), them.id, user.id).first();
+      const m = await env.DB.prepare(`SELECT id FROM chat_messages WHERE id = ? AND from_user = ? AND (to_user = ?
+          OR (pair LIKE 'g:%' AND EXISTS (SELECT 1 FROM chat_group_members g WHERE 'g:' || g.group_id = chat_messages.pair AND g.user_id = ?)))`).bind(String(b.message_id), them.id, user.id, user.id).first();
       messageId = m?.id || null;
     }
     await env.DB.prepare('INSERT INTO chat_reports (id, reporter, reported, message_id, reason, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
