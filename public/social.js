@@ -59,6 +59,11 @@ export async function refreshBadge() {
   const set = (id, n, label) => { const b = $(id); if (b) { b.dataset.count = n ? String(n) : ''; b.setAttribute('aria-label', n ? `${label}, ${n} new` : label); } };
   set('#chat-btn', s ? (s.unreadChats ?? s.unseenShares ?? 0) : 0, 'Chats');
   set('#me-btn', s ? s.incoming.length : 0, 'Me');
+  // The same count on the Home Screen icon (unread chats + friend requests); cleared when there is nothing new.
+  if (s && navigator.setAppBadge) {
+    const n = (s.unreadChats ?? s.unseenShares ?? 0) + s.incoming.length;
+    (n ? navigator.setAppBadge(n) : navigator.clearAppBadge()).catch(() => {});
+  }
   return s;
 }
 

@@ -1,6 +1,6 @@
 // Fair Whack service worker: offline shell + push notifications.
-const CACHE = 'fw-shell-v154';
-const SHELL = ['/', '/index.html', '/app.css?v=108', '/app.js?v=131', '/profile.js?v=17', '/household.js?v=8', '/fuel.js?v=11', '/servo-merge.js?v=1', '/maps.js?v=2', '/barcode.js?v=4', '/tap.js?v=1', '/social.js?v=17', '/convo.js?v=6', '/brands.js?v=12', '/admin-matches.js?v=5', '/manifest.webmanifest', '/icons/icon-192.png'];
+const CACHE = 'fw-shell-v155';
+const SHELL = ['/', '/index.html', '/app.css?v=108', '/app.js?v=132', '/profile.js?v=17', '/household.js?v=8', '/fuel.js?v=11', '/servo-merge.js?v=1', '/maps.js?v=2', '/barcode.js?v=4', '/tap.js?v=1', '/social.js?v=18', '/convo.js?v=6', '/brands.js?v=12', '/admin-matches.js?v=5', '/manifest.webmanifest', '/icons/icon-192.png'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
@@ -36,7 +36,9 @@ self.addEventListener('push', (e) => {
   e.waitUntil(fetch('/api/notifications/pending', { credentials: 'same-origin' })
     .then((r) => (r.ok ? r.json() : { notifications: [] }))
     .catch(() => ({ notifications: [] }))
-    .then(({ notifications: list }) => {
+    .then(({ notifications: list, badge }) => {
+      // The number on the Home Screen icon (iPhone 16.4+ / Android, installed app).
+      if (typeof badge === 'number' && self.navigator.setAppBadge) (badge ? self.navigator.setAppBadge(badge) : self.navigator.clearAppBadge()).catch(() => {});
       const show = (title, body, url, tag) => self.registration.showNotification(title, { body: body || '', icon: '/icons/icon-192.png', badge: '/icons/badge-96.png', tag, data: { url: url || '/#/' } });
       // Friends (requests, shares) and brand deals (FW2.2) share this path.
       const friendly = list.every((n) => !String(n.kind || '').startsWith('brand'));

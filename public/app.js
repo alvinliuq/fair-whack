@@ -1848,7 +1848,7 @@ views.more = async () => (await prof()).more();
 // Friends and sharing (Me button, top right on every page).
 let socMod;
 async function soc() {
-  if (!socMod) { socMod = await import('/social.js?v=17'); socMod.init({ api, esc, toast, app, state, logout, sheet, RET, money, thumb, heart, ago, tile, markMe, refreshHearts, bindSwipe, TRASH }); }
+  if (!socMod) { socMod = await import('/social.js?v=18'); socMod.init({ api, esc, toast, app, state, logout, sheet, RET, money, thumb, heart, ago, tile, markMe, refreshHearts, bindSwipe, TRASH }); }
   return socMod;
 }
 // FW2.2 "Your Brands, Your Deals" (public/brands.js): Home rail, campaign pages, brand alerts, Admin → Brand deals.
@@ -2046,6 +2046,8 @@ document.addEventListener('visibilitychange', () => {
     if (name === 'home' && state.me) route(); // Home on screen: reload it
   }
   hiddenAt = 0;
+  // Back in the app: bring the Chats / Me counts and the Home Screen icon number up to date.
+  if (state.me && !state.needsProfile) soc().then((m) => m.refreshBadge()).catch(() => {});
 });
 
 // Pages that load before they show: if you've moved on while one was loading (tapped Home, Back, another tab),

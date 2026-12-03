@@ -212,3 +212,18 @@ test('group owner removes a shared deal: gone for everyone, quotes say so', asyn
   const poll = await b.call(`/api/conv/${key}?after=${k(since)}`);
   assert.ok(!poll.messages.some((m) => m.id === p.id));
 });
+
+test('app icon number: unread chat messages + friend requests', async () => {
+  const { person, befriend } = setup();
+  const a = await person('Ann'), b = await person('Ben'), c = await person('Cat');
+  await befriend(a, b);
+  assert.equal((await b.call('/api/badge')).badge, 0);
+  await a.call(`/api/conv/${k(b.id)}`, { text: 'one' });
+  await a.call(`/api/conv/${k(b.id)}`, { text: 'two' });
+  await c.call('/api/friends/request', { handle: (await b.call('/api/social')).me.handle });
+  assert.equal((await b.call('/api/badge')).badge, 3);
+  // The service worker gets it with the pending notifications.
+  assert.equal((await b.call('/api/notifications/pending')).badge, 3);
+  await b.call(`/api/conv/${k(a.id)}?read=1`);
+  assert.equal((await b.call('/api/badge')).badge, 1);
+});

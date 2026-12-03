@@ -1767,8 +1767,18 @@ route('DELETE', '/api/shares/:id', async ({ env, user, params }) => {
 route('GET', '/api/notifications/pending', async ({ env, user }) => {
   const rows = (await env.DB.prepare('SELECT id, kind, title, body, url FROM notifications WHERE user_id = ? AND shown_at IS NULL ORDER BY created_at LIMIT 10').bind(user.id).all()).results;
   if (rows.length) await env.DB.prepare(`UPDATE notifications SET shown_at = ? WHERE id IN (${rows.map(() => '?').join(',')})`).bind(nowIso(), ...rows.map((r) => r.id)).run();
-  return json({ notifications: rows });
+  // The number on the app icon (unread chat messages + friend requests), set by the service worker.
+  return json({ notifications: rows, badge: await appBadge(env, user.id).catch(() => null) });
 });
+/** Home Screen icon number: unread chat messages (1:1 and groups) + friend requests waiting for me. */
+async function appBadge(env, me) {
+  const [chats, req] = await Promise.all([
+    chat.unreadChats(env, me),
+    env.DB.prepare("SELECT COUNT(*) AS n FROM friendships WHERE status = 'pending' AND requested_by <> ? AND (a = ? OR b = ?)").bind(me, me, me).first(),
+  ]);
+  return chats + (req?.n || 0);
+}
+route('GET', '/api/badge', async ({ env, user }) => json({ badge: await appBadge(env, user.id) }));
 
 // ----- Costco reports -----
 route('POST', '/api/reports', async ({ env, user, request }) => {
