@@ -1943,7 +1943,7 @@ let cvMod;
 async function cv() {
   if (!cvMod) {
     const s = await soc();
-    cvMod = await import('/convo.js?v=8');
+    cvMod = await import('/convo.js?v=9');
     cvMod.init({ api, esc, toast, app, state, sheet, badges: bdg, RET, money, thumb, ago, tile, heart, refreshHearts, bindSwipe, TRASH, soc: s });
   }
   return cvMod;

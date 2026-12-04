@@ -1689,7 +1689,8 @@ input, textarea, [contenteditable="true"] { -webkit-user-select: text; user-sele
 .bd-set > b { white-space: nowrap; }
 /* Stickers and GIFs (4 Dec, GIPHY). A sticker has no bubble; a GIF sits in a thin bubble; the time sits on the picture. */
 .chat-compose .stk { flex: none; width: 40px; height: 40px; border: 0; background: none; color: var(--grape); display: grid; place-items: center; cursor: pointer; padding: 0; }
-.chat-compose .stk svg { width: 27px; height: 27px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.chat-compose .stk svg { width: 26px; height: 26px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.chat-compose .stk svg .dot { fill: currentColor; stroke: none; }
 .bubble.gifm { padding: 4px; white-space: normal; line-height: 1.38; }
 .bubble.gifm .gif-img { display: block; max-width: 100%; height: auto; border-radius: 14px; background: var(--mist); -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 .bubble.gifm .meta { position: absolute; right: 9px; bottom: 9px; float: none; margin: 0; padding: 3px 6px; border-radius: 9px; background: rgba(27, 21, 48, .5); color: #fff !important; }
