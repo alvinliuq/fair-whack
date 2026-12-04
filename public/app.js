@@ -45,6 +45,43 @@ const ago = (iso) => {
   return d <= 0 ? 'today' : d === 1 ? 'yesterday' : d < 14 ? `${d} days ago` : new Date(iso).toLocaleDateString('en-AU', { day: 'numeric', month: 'short' });
 };
 const initials = (n) => esc(String(n || '?').replace(/[^A-Za-z ]/g, '').split(' ').filter(Boolean).slice(0, 2).map((w) => w[0]).join('').toUpperCase() || '?');
+// ---------- profile photos (5 Dec) ----------
+// Every initials circle carries data-av="<user id>". Whoever has a photo gets it laid over the circle: the versions
+// are asked for in one batch (/api/avatars) and kept 10 minutes; the picture itself is cached for good by its version.
+const avatarV = new Map();
+let avAt = Date.now(), avTimer = 0, avRaf = 0;
+const avWant = new Set();
+const avatarUrl = (id, v, big) => `/api/avatar/${encodeURIComponent(id)}/${big ? 'l' : 's'}?v=${encodeURIComponent(v)}`;
+function paintAvatar(el) {
+  const id = el.dataset.av;
+  if (!id) return;
+  const v = avatarV.get(id);
+  if (v === undefined) { avWant.add(id); return; }
+  const big = el.classList.contains('big') || el.classList.contains('huge');
+  const cur = el.querySelector(':scope > img.av-img');
+  if (!v) { if (cur) cur.remove(); el.classList.remove('has-photo'); return; }
+  const src = avatarUrl(id, v, big);
+  if (cur && cur.getAttribute('src') === src) return;
+  if (cur) cur.remove();
+  const img = document.createElement('img');
+  img.className = 'av-img'; img.alt = ''; img.decoding = 'async'; img.src = src;
+  img.onerror = () => { img.remove(); el.classList.remove('has-photo'); el.closest('.faces')?.classList.toggle('show', !!el.closest('.faces')?.querySelector('.has-photo')); };
+  el.appendChild(img);
+  el.classList.add('has-photo');
+  const g = el.closest('.faces'); if (g) g.classList.add('show');
+}
+function paintAvatars() {
+  if (Date.now() - avAt > 10 * 60e3) { const mine = state.me && avatarV.get(state.me.id); avatarV.clear(); if (mine !== undefined) avatarV.set(state.me.id, mine); avAt = Date.now(); }
+  document.querySelectorAll('[data-av]').forEach(paintAvatar);
+  if (avWant.size && !avTimer) avTimer = setTimeout(async () => {
+    const ids = [...avWant]; avWant.clear(); avTimer = 0;
+    try { const r = await api(`/api/avatars?ids=${ids.map(encodeURIComponent).join(',')}`); for (const id of ids) avatarV.set(id, r.avatars?.[id] || ''); } catch { for (const id of ids) avatarV.set(id, ''); }
+    document.querySelectorAll('[data-av]').forEach((el) => { if (ids.includes(el.dataset.av)) paintAvatar(el); });
+  }, 30);
+}
+new MutationObserver(() => { cancelAnimationFrame(avRaf); avRaf = requestAnimationFrame(paintAvatars); }).observe(document.body, { childList: true, subtree: true });
+/** After uploading or removing my photo: show the new one everywhere at once. */
+function setMyAvatar(v) { if (!state.me) return; state.me.avatar = v || null; avatarV.set(state.me.id, v || ''); paintAvatars(); }
 const thumb = (p) => `<div class="thumb">${p.image ? `<img src="${esc(p.image)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'ph',textContent:'${initials(p.brand || p.name)}'}))">` : `<span class="ph">${initials(p.brand || p.name)}</span>`}</div>`;
 const qs = (o) => { const s = new URLSearchParams(); for (const [k, v] of Object.entries(o)) if (v !== '' && v != null && v !== false) s.set(k, v === true ? '1' : v); const t = s.toString(); return t ? `?${t}` : ''; };
 const isNew = (p) => state.meta?.newReady && p.firstSeen && state.meta.newSince && p.firstSeen > state.meta.newSince;
@@ -1916,7 +1953,7 @@ async function maybeAskPush() {
 const logout = async () => { await api('/api/logout', { method: 'POST' }); state.me = null; state.saved = new Map(); state.savedTwins = new Map(); fwGo('#/login'); };
 let profMod;
 async function prof() {
-  if (!profMod) { profMod = await import('/profile.js?v=18'); profMod.init({ api, esc, toast, app, state, logout, badges: bdg, badgeEvent, setHomeStores: (stores) => saveHomePick({ ...homePick(), stores: stores.filter((r) => STORES.includes(r)) }) }); }
+  if (!profMod) { profMod = await import('/profile.js?v=19'); profMod.init({ api, esc, toast, app, state, logout, badges: bdg, badgeEvent, sheet, setMyAvatar, initials, setHomeStores: (stores) => saveHomePick({ ...homePick(), stores: stores.filter((r) => STORES.includes(r)) }) }); }
   return profMod;
 }
 views.more = async () => (await prof()).more();
@@ -1931,7 +1968,7 @@ views.badges = async () => (await bdg()).wallPage();
 // Friends and sharing (Me button, top right on every page).
 let socMod;
 async function soc() {
-  if (!socMod) { socMod = await import('/social.js?v=26'); socMod.init({ api, esc, toast, app, state, logout, sheet, badges: bdg, RET, money, thumb, heart, ago, tile, markMe, refreshHearts, bindSwipe, TRASH, catIcon, SAVE, UPDOWN }); }
+  if (!socMod) { socMod = await import('/social.js?v=27'); socMod.init({ api, esc, toast, app, state, logout, sheet, badges: bdg, RET, money, thumb, heart, ago, tile, markMe, refreshHearts, bindSwipe, TRASH, catIcon, SAVE, UPDOWN }); }
   return socMod;
 }
 // FW2.2 "Your Brands, Your Deals" (public/brands.js): Home rail, campaign pages, brand alerts, Admin → Brand deals.
@@ -1960,7 +1997,7 @@ let cvMod;
 async function cv() {
   if (!cvMod) {
     const s = await soc();
-    cvMod = await import('/convo.js?v=12');
+    cvMod = await import('/convo.js?v=13');
     cvMod.init({ api, esc, toast, app, state, sheet, badges: bdg, RET, money, thumb, ago, tile, heart, refreshHearts, bindSwipe, TRASH, soc: s });
   }
   return cvMod;
@@ -2428,7 +2465,7 @@ async function route() {
   if (!state.me && parts[0] !== 'login') {
     try {
       const r = await api('/api/me');
-      state.me = r.user; state.profile = r.profile; state.needsProfile = r.needsProfile; state.vapid = r.vapidPublicKey; state.stickers = !!r.stickers;
+      state.me = r.user; state.profile = r.profile; state.needsProfile = r.needsProfile; state.vapid = r.vapidPublicKey; state.stickers = !!r.stickers; avatarV.set(r.user.id, r.user.avatar || '');
       [state.meta] = await Promise.all([api('/api/meta').catch(() => null), loadSaved().catch(() => {})]);
       applyStores(state.meta);
       if (!r.needsProfile) setTimeout(() => verifyList(), 1500); // opening the app: confirm My List prices

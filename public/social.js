@@ -35,7 +35,7 @@ export async function meSheet() {
   const { state, esc, sheet } = ctx;
   const s = await socialData().catch(() => null);
   const badge = (n) => (n ? `<span class="pill">${n}</span>` : '');
-  sheet(`<div class="me-head"><span class="avatar big">${esc(initials(state.me.name))}</span><div><b>${esc(state.me.name)}</b>${s ? `<div class="small muted">User ID: ${esc(s.me.handle)}</div>` : ''}</div></div>
+  sheet(`<div class="me-head"><span class="avatar big" data-av="${esc(state.me.id)}">${esc(initials(state.me.name))}</span><div><b>${esc(state.me.name)}</b>${s ? `<div class="small muted">User ID: ${esc(s.me.handle)}</div>` : ''}</div></div>
     <div id="me-badges"></div>
     <div class="card menu">
       <a href="#/account"><span class="ic">👤</span><span>My account<span class="sub">Name and User ID</span></span></a>
@@ -83,7 +83,7 @@ export async function friendsPage() {
   const { app, esc, api, toast } = ctx;
   app.innerHTML = '<h1>My friends</h1><p class="muted">Loading…</p>';
   const s = await socialData(true);
-  const person = (p, actions) => `<div class="r friend"><span class="avatar">${esc(initials(p.name))}</span><span class="n"><b>${esc(p.name)}</b><span class="small muted">User ID: ${esc(p.handle || '')}</span></span>${actions}</div>`;
+  const person = (p, actions) => `<div class="r friend"><span class="avatar" data-av="${esc(p.id)}">${esc(initials(p.name))}</span><span class="n"><b>${esc(p.name)}</b><span class="small muted">User ID: ${esc(p.handle || '')}</span></span>${actions}</div>`;
   app.innerHTML = `<h1>My friends</h1>
     <p class="lead">Share good finds with friends. Friends see only what you share with them, never your lists or profile.</p>
     <div class="card qr-card">
@@ -157,7 +157,7 @@ async function confirmPerson(who, el) {
   try {
     const r = await api(`/api/social/lookup?${who.code ? `code=${encodeURIComponent(who.code)}` : `handle=${encodeURIComponent(who.handle)}`}`);
     const msg = { friends: 'You are already friends.', requested: 'Request sent. Waiting for them to accept.', they_requested: 'They asked to be your friend.', you_blocked: 'You blocked this person.' }[r.status];
-    el.innerHTML = `<div class="card list-rows"><div class="r friend"><span class="avatar">${esc(initials(r.person.name))}</span><span class="n"><b>${esc(r.person.name)}</b><span class="small muted">User ID: ${esc(r.person.handle)}</span></span></div></div>
+    el.innerHTML = `<div class="card list-rows"><div class="r friend"><span class="avatar" data-av="${esc(r.person.id)}">${esc(initials(r.person.name))}</span><span class="n"><b>${esc(r.person.name)}</b><span class="small muted">User ID: ${esc(r.person.handle)}</span></span></div></div>
       ${msg ? `<p class="small muted">${msg}</p>` : ''}
       ${['none', 'they_requested'].includes(r.status) ? `<button class="btn" id="send-req" style="width:100%">${r.status === 'they_requested' ? 'Accept' : 'Send friend request'}</button>` : ''}`;
     const b = $('#send-req', el);
@@ -247,7 +247,7 @@ export async function shareSheet(p) {
   sheet(`<h3>Share</h3><p class="small muted" style="margin-top:-4px">${esc(p.name)} · ${RET[p.retailer]} ${money(p.effective ?? p.price)}</p>
     ${s?.friends.length ? `<form id="share-f">
       ${s.groups?.length ? `<h4 class="pick-h">Groups</h4><div class="card list-rows friends-pick">${s.groups.map((g) => `<label class="r friend"><span class="avatar grp" aria-hidden="true">👥</span><span class="n"><b>${esc(g.title)}</b><span class="small muted">${g.count} people</span></span><input type="checkbox" name="grp" value="${esc(g.id)}"></label>`).join('')}</div><h4 class="pick-h">Friends</h4>` : ''}
-      <div class="card list-rows friends-pick">${s.friends.map((f) => `<label class="r friend"><span class="avatar">${esc(initials(f.name))}</span><span class="n"><b>${esc(f.name)}</b><span class="small muted">@${esc(f.handle)}</span></span><input type="checkbox" name="to" value="${esc(f.id)}"></label>`).join('')}</div>
+      <div class="card list-rows friends-pick">${s.friends.map((f) => `<label class="r friend"><span class="avatar" data-av="${esc(f.id)}">${esc(initials(f.name))}</span><span class="n"><b>${esc(f.name)}</b><span class="small muted">@${esc(f.handle)}</span></span><input type="checkbox" name="to" value="${esc(f.id)}"></label>`).join('')}</div>
       <input name="note" maxlength="200" placeholder="Add a note (optional)" style="width:100%;margin:8px 0">
       <button class="btn" style="width:100%">${s.groups?.length ? 'Send' : 'Send to friends'}</button></form>`
       : '<div class="empty" style="margin:0 0 8px"><b>No friends yet</b><a href="#/friends">Add friends</a> to share products with them.</div>'}
@@ -384,7 +384,7 @@ export async function suggestions(el, changed) {
   el.innerHTML = `<div class="sec-head"><h2>People you may know</h2></div>
     <div class="rail pymk" tabindex="0" aria-label="People you may know, swipe for more">${d.people.map((p) => `<div class="pymk-card" data-id="${esc(p.id)}">
       <button class="x" data-hide="${esc(p.id)}" aria-label="Not now">✕</button>
-      <span class="avatar big">${esc(initials(p.name))}</span><b>${esc(p.name)}</b><span class="small muted">${esc(why(p))}</span>
+      <span class="avatar big" data-av="${esc(p.id)}">${esc(initials(p.name))}</span><b>${esc(p.name)}</b><span class="small muted">${esc(why(p))}</span>
       <button class="btn small" data-add="${esc(p.id)}">Add friend</button></div>`).join('')}</div>`;
   el.onclick = async (e) => {
     const b = e.target.closest('button');
@@ -409,7 +409,7 @@ export async function chatsPage() {
   const friendCount = (await socialData().catch(() => null))?.friends?.length ?? d.chats.filter((c) => c.friend).length;
   app.innerHTML = `<div class="row chats-head"><h1>Chats</h1><span class="spacer"></span>${friendCount >= 2 ? '<button class="btn small" id="newgroup">＋ New group</button>' : ''}</div>
     ${d.chats.length ? `<div class="card list-rows chats">${d.chats.map((c) => `<div class="swipe" ${c.group ? `data-group="${esc(c.group.id)}" data-name="${esc(c.group.title)}"` : `data-friend="${esc(c.friend.id)}" data-name="${esc(c.friend.name)}"`}><button type="button" class="swipe-del" tabindex="-1" aria-label="Delete chat with ${esc(c.group ? c.group.title : c.friend.name)}">${ctx.TRASH}</button><a class="r chat-row ${c.unread ? 'new' : ''}" href="${c.group ? `#/group/${encodeURIComponent(c.group.id)}` : `#/chat/${encodeURIComponent(c.friend.id)}`}">
-        ${c.group ? '<span class="avatar grp" aria-hidden="true">👥</span>' : `<span class="avatar">${esc(initials(c.friend.name))}</span>`}
+        ${c.group ? '<span class="avatar grp" aria-hidden="true">👥</span>' : `<span class="avatar" data-av="${esc(c.friend.id)}">${esc(initials(c.friend.name))}</span>`}
         <span class="n"><span class="top"><b>${esc(c.group ? c.group.title : c.friend.name)}</b>${c.last ? `<span class="small muted">${ago(c.last.at)}</span>` : ''}</span>
           <span class="small ${c.unread ? '' : 'muted'} last">${c.last ? esc(c.last.text) : 'Say hi, or share a find'}</span></span>
         ${c.unread ? `<span class="pill">${c.unread}</span>` : ''}</a></div>`).join('')}</div>`
@@ -455,7 +455,7 @@ export async function chatPage(friendId) {
   const friend = d.friend;
   const msgs = new Map(d.messages.map((m) => [m.id, m]));
   let lastAt = d.now, theirReadAt = d.theirReadAt, more = d.more;
-  app.innerHTML = `<div class="chat-head"><span class="avatar">${esc(initials(friend.name))}</span><div class="t"><b>${esc(friend.name)}</b><span class="small muted">User ID: ${esc(friend.handle || '')}</span></div>
+  app.innerHTML = `<div class="chat-head"><span class="avatar" data-av="${esc(friend.id)}">${esc(initials(friend.name))}</span><div class="t"><b>${esc(friend.name)}</b><span class="small muted">User ID: ${esc(friend.handle || '')}</span></div>
       <button class="linkbtn chat-addp" aria-label="Add people to start a group chat"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="4"/><path d="M2 21c0-4 3-6.5 7-6.5s7 2.5 7 6.5"/><path d="M19 8v6M16 11h6"/></svg></button>
       <button class="linkbtn chat-menu" aria-label="More options">•••</button></div>
     <div class="chat-log" id="log" aria-live="polite">${more ? '<button class="linkbtn small older" id="older">Show earlier messages</button>' : ''}<div id="msgs"></div></div>
@@ -608,7 +608,7 @@ export async function newGroupSheet(withFriend) {
   const s = await socialData(true).catch(() => null);
   const friends = (s?.friends || []).filter((f) => !withFriend || f.id !== withFriend.id);
   const need = withFriend ? 1 : 2;
-  const row = (f, fixed) => `<label class="r friend ${fixed ? 'fixed' : ''}"><span class="avatar">${esc(initials(f.name))}</span><span class="n"><b>${esc(f.name)}</b><span class="small muted">${fixed ? 'In this chat' : `User ID: ${esc(f.handle || '')}`}</span></span><input type="checkbox" ${fixed ? 'checked disabled' : `name="to" value="${esc(f.id)}"`}></label>`;
+  const row = (f, fixed) => `<label class="r friend ${fixed ? 'fixed' : ''}"><span class="avatar" data-av="${esc(f.id)}">${esc(initials(f.name))}</span><span class="n"><b>${esc(f.name)}</b><span class="small muted">${fixed ? 'In this chat' : `User ID: ${esc(f.handle || '')}`}</span></span><input type="checkbox" ${fixed ? 'checked disabled' : `name="to" value="${esc(f.id)}"`}></label>`;
   sheet(`<h3>${withFriend ? `Add people to a group with ${esc(withFriend.name)}` : 'New group'}</h3>
     ${friends.length >= need ? `<form id="ng-f">
       <input name="name" maxlength="40" placeholder="Group name (optional)" style="width:100%;margin:0 0 8px">
@@ -808,7 +808,7 @@ function groupBubble(m, showName) {
 export function personSheet(group, p, after) {
   const { sheet, esc, api, toast } = ctx;
   const manage = group.isOwner && p.status !== 'self';
-  sheet(`<div class="me-head"><span class="avatar big">${esc(initials(p.name))}</span><div><b>${esc(p.name)}</b>${p.owner ? ' <span class="owner-tag">Owner</span>' : ''}<div class="small muted">User ID: ${esc(p.handle || '')}</div></div><span class="spacer"></span>${groupMemberAction(p, group.id)}</div>
+  sheet(`<div class="me-head"><span class="avatar big" data-av="${esc(p.id)}">${esc(initials(p.name))}</span><div><b>${esc(p.name)}</b>${p.owner ? ' <span class="owner-tag">Owner</span>' : ''}<div class="small muted">User ID: ${esc(p.handle || '')}</div></div><span class="spacer"></span>${groupMemberAction(p, group.id)}</div>
     ${p.status === 'none' ? `<p class="small muted">You're both in “${esc(group.title)}”. ${esc(p.name)} still decides whether to accept.</p>` : ''}
     ${manage ? `<div class="card menu">
       <button data-act="owner"><span class="ic">👑</span><span>Make group owner<span class="sub">${esc(p.name)} becomes the owner. You become a normal member</span></span></button>
@@ -852,7 +852,7 @@ export function noticeSheet(group, after) {
 /** ••• in a group: members (add each other as friends), rename, add people, leave. */
 function groupMenu(group, after) {
   const { sheet, esc, api, toast } = ctx;
-  const row = (p) => `<div class="r friend"><span class="avatar">${esc(initials(p.name))}</span><span class="n"><b>${esc(p.name)}${p.owner ? ' <span class="owner-tag">Owner</span>' : ''}</b><span class="small muted">User ID: ${esc(p.handle || '')}</span></span>${groupMemberAction(p, group.id)}${group.isOwner && p.status !== 'self' ? `<button type="button" class="linkbtn small" data-manage="${esc(p.id)}" aria-label="Manage ${esc(p.name)}">•••</button>` : ''}</div>`;
+  const row = (p) => `<div class="r friend"><span class="avatar" data-av="${esc(p.id)}">${esc(initials(p.name))}</span><span class="n"><b>${esc(p.name)}${p.owner ? ' <span class="owner-tag">Owner</span>' : ''}</b><span class="small muted">User ID: ${esc(p.handle || '')}</span></span>${groupMemberAction(p, group.id)}${group.isOwner && p.status !== 'self' ? `<button type="button" class="linkbtn small" data-manage="${esc(p.id)}" aria-label="Manage ${esc(p.name)}">•••</button>` : ''}</div>`;
   sheet(`<h3>${esc(group.title)}</h3>
     <h4 class="pick-h">${group.members.length} people</h4>
     <div class="card list-rows grp-members">${group.members.map(row).join('')}</div>
@@ -902,7 +902,7 @@ export async function addPeopleSheet(group, after) {
   const inGroup = new Set(group.members.map((m) => m.id));
   const friends = (s?.friends || []).filter((f) => !inGroup.has(f.id));
   sheet(`<h3>Add people</h3>
-    ${friends.length ? `<form id="ap-f"><div class="card list-rows friends-pick">${friends.map((f) => `<label class="r friend"><span class="avatar">${esc(initials(f.name))}</span><span class="n"><b>${esc(f.name)}</b><span class="small muted">User ID: ${esc(f.handle || '')}</span></span><input type="checkbox" name="to" value="${esc(f.id)}"></label>`).join('')}</div>
+    ${friends.length ? `<form id="ap-f"><div class="card list-rows friends-pick">${friends.map((f) => `<label class="r friend"><span class="avatar" data-av="${esc(f.id)}">${esc(initials(f.name))}</span><span class="n"><b>${esc(f.name)}</b><span class="small muted">User ID: ${esc(f.handle || '')}</span></span><input type="checkbox" name="to" value="${esc(f.id)}"></label>`).join('')}</div>
       <button class="btn" style="width:100%;margin-top:8px">Add to group</button>
       <p class="small muted" style="margin:8px 0 0">They'll see messages from when they join.${group.approveInvites && !group.isOwner ? ' The owner approves new members first.' : ''} People who asked to be asked first get an invitation.</p></form>`
       : '<div class="empty" style="margin:0"><b>All your friends are already here</b>You can add your own friends. Others in the group can add theirs.</div>'}`);
@@ -946,7 +946,7 @@ function bubble(m, friend) {
       you_blocked: '<div class="contact-st">You blocked this person</div>',
     }[c.status] || '';
     return `<div class="msg ${m.mine ? 'me' : 'them'}"><div class="bubble prod" data-msg="${esc(m.id)}"><span class="lbl small">${m.mine ? 'You recommended a friend' : 'Recommended a friend'}</span>
-      <div class="contact-card"><span class="avatar big">${esc(initials(c.name))}</span><span class="n"><b>${esc(c.name)}</b><span class="small muted">User ID: ${esc(c.handle || '')}</span></span></div>
+      <div class="contact-card"><span class="avatar big" data-av="${esc(c.id)}">${esc(initials(c.name))}</span><span class="n"><b>${esc(c.name)}</b><span class="small muted">User ID: ${esc(c.handle || '')}</span></span></div>
       ${m.text ? `<div class="note">${esc(m.text)}</div>` : ''}${act}</div></div>`;
   }
   if (m.kind === 'product' && m.best) {
@@ -1018,7 +1018,7 @@ export async function pickFriend(friend, onPick) {
   const others = (s?.friends || []).filter((f) => f.id !== friend.id);
   sheet(`<h3>Recommend a friend to ${esc(friend.name)}</h3>
     ${others.length ? `<input id="pf-note" maxlength="200" placeholder="Add a note (optional)" style="width:100%;margin:0 0 8px">
-      <div class="card list-rows pick-list">${others.map((f) => `<button type="button" class="r pick" data-cid="${esc(f.id)}"><span class="avatar">${esc(initials(f.name))}</span><span class="n"><b>${esc(f.name)}</b><span class="small muted">User ID: ${esc(f.handle || '')}</span></span><span class="go">Send</span></button>`).join('')}</div>
+      <div class="card list-rows pick-list">${others.map((f) => `<button type="button" class="r pick" data-cid="${esc(f.id)}"><span class="avatar" data-av="${esc(f.id)}">${esc(initials(f.name))}</span><span class="n"><b>${esc(f.name)}</b><span class="small muted">User ID: ${esc(f.handle || '')}</span></span><span class="go">Send</span></button>`).join('')}</div>
       <p class="small muted" style="margin:8px 0 0">${esc(friend.name)} can send them a friend request; they still decide. They'll see you recommended them.</p>`
       : '<div class="empty" style="margin:0"><b>No other friends yet</b>Add more friends to recommend them.</div>'}`);
   $('#sheet .pick-list')?.addEventListener('click', async (e) => {
@@ -1035,7 +1035,7 @@ export async function recommendSheet(person) {
   const s = await socialData(true).catch(() => null);
   const others = (s?.friends || []).filter((f) => f.id !== person.id);
   sheet(`<h3>Recommend ${esc(person.name)}</h3>
-    ${others.length ? `<form id="rec-f"><div class="card list-rows friends-pick">${others.map((f) => `<label class="r friend"><span class="avatar">${esc(initials(f.name))}</span><span class="n"><b>${esc(f.name)}</b><span class="small muted">User ID: ${esc(f.handle || '')}</span></span><input type="checkbox" name="to" value="${esc(f.id)}"></label>`).join('')}</div>
+    ${others.length ? `<form id="rec-f"><div class="card list-rows friends-pick">${others.map((f) => `<label class="r friend"><span class="avatar" data-av="${esc(f.id)}">${esc(initials(f.name))}</span><span class="n"><b>${esc(f.name)}</b><span class="small muted">User ID: ${esc(f.handle || '')}</span></span><input type="checkbox" name="to" value="${esc(f.id)}"></label>`).join('')}</div>
       <input name="note" maxlength="200" placeholder="Add a note (optional)" style="width:100%;margin:8px 0">
       <button class="btn" style="width:100%">Send ${esc(person.name)}'s card</button>
       <p class="small muted" style="margin:8px 0 0">It arrives in your chat with each friend. They can send ${esc(person.name)} a friend request; ${esc(person.name)} still decides.</p></form>`

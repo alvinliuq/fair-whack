@@ -134,11 +134,13 @@ export async function hub() {
   const p = pct(SECTIONS.map((s) => progress(s, d.answers)));
   if (p >= 80) ctx.badgeEvent?.('profile80');
   app.innerHTML = `<a class="back" href="#/more">‹ More</a><h1>Your profile</h1>
+    ${photoCard()}
     <p class="lead">The more you tell us, the better we can match specials and plans to your home, and the more you can save. Everything here is optional.</p>
     ${mainCard(p, esc(nextTip(d)))}
     <h2 class="sec-title">Your three ways to save</h2>
     ${SECTIONS.map((s) => sectionCard(s, d.answers, esc, s.id === 'bills' ? sum : null)).join('')}
     <p class="small muted">${PRIVACY}</p>`;
+  bindPhoto();
 }
 
 // ---------- section editor ----------
@@ -434,5 +436,115 @@ async function fuelTest() {
     out.innerHTML = '<p class="muted">Finding you…</p>';
     navigator.geolocation.getCurrentPosition((p) => run({ lat: p.coords.latitude, lng: p.coords.longitude }, 'you'),
       () => { out.innerHTML = '<p class="err">Location was not allowed.</p>'; }, { timeout: 10000 });
+  };
+}
+
+// ---------- profile photo (5 Dec) ----------
+// The photo is cropped to a square on the phone and saved twice: 256px (profile, info pages, friend cards) and 128px
+// (chat lists, friends, group messages), WebP (or JPEG where the phone can't make WebP), each kept under 60 KB.
+const AV_BIG = 256, AV_SMALL = 128, AV_MAX = 60 * 1024;
+const CAM = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>';
+function photoCard() {
+  const { esc, state } = ctx, me = state.me || {};
+  return `<div class="card photo-card"><button type="button" class="avatar huge" id="ph-av" data-av="${esc(me.id || '')}" aria-label="Change your photo">${ctx.initials(me.name)}<span class="ph-cam">${CAM}</span></button>
+    <div class="ph-tx"><b>${esc(me.name || '')}</b><span class="small muted">${me.avatar ? 'Friends see this photo in chats.' : 'Add a photo so friends know it’s you.'}</span>
+    <div class="ph-btns"><button type="button" class="btn small" id="ph-pick">${me.avatar ? 'Change photo' : 'Add photo'}</button>${me.avatar ? '<button type="button" class="btn small light" id="ph-del">Remove</button>' : ''}</div></div>
+    <input type="file" id="ph-file" accept="image/*" hidden></div>`;
+}
+function bindPhoto() {
+  const file = document.getElementById('ph-file');
+  if (!file) return;
+  const pick = () => { file.value = ''; file.click(); };
+  document.getElementById('ph-pick').onclick = pick;
+  document.getElementById('ph-av').onclick = pick;
+  file.onchange = () => { const f = file.files?.[0]; if (f) cropSheet(f).catch((e) => ctx.toast(e.message || 'That photo could not be opened')); };
+  const del = document.getElementById('ph-del');
+  if (del) del.onclick = async () => {
+    del.disabled = true;
+    try { await ctx.api('/api/me/avatar', { method: 'DELETE' }); ctx.setMyAvatar(''); ctx.toast('Photo removed'); redrawPhoto(); } catch (e) { ctx.toast(e.message); del.disabled = false; }
+  };
+}
+function redrawPhoto() {
+  const card = document.querySelector('.photo-card');
+  if (!card) return;
+  card.outerHTML = photoCard();
+  bindPhoto();
+}
+async function loadImage(f) {
+  if (!/^image\//.test(f.type || 'image/')) throw new Error('Choose a photo');
+  if (window.createImageBitmap) { try { return await createImageBitmap(f, { imageOrientation: 'from-image' }); } catch { /* fall back */ } }
+  const url = URL.createObjectURL(f);
+  try {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    return img;
+  } finally { setTimeout(() => URL.revokeObjectURL(url), 1000); }
+}
+const blobOf = (cv, type, q) => new Promise((ok) => cv.toBlob((b) => ok(b), type, q));
+const b64Of = (blob) => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1]); r.onerror = no; r.readAsDataURL(blob); });
+/** Square crop: drag to move, pinch or slide to zoom; previews at the three sizes friends will see. */
+async function cropSheet(f) {
+  const img = await loadImage(f);
+  const W = img.width, H = img.height;
+  if (!W || !H) throw new Error('That photo could not be opened');
+  const close = ctx.sheet(`<h3>Move and zoom</h3>
+    <div class="crop" id="crop"><canvas id="crop-c" width="640" height="640"></canvas><div class="crop-mask" aria-hidden="true"></div></div>
+    <p class="small muted crop-hint">Drag to move · pinch or slide to zoom</p>
+    <input type="range" id="crop-z" min="1" max="4" step="0.01" value="1" aria-label="Zoom">
+    <div class="crop-prev"><span><canvas width="128" height="128"></canvas><em>Profile</em></span><span><canvas width="80" height="80"></canvas><em>Chats</em></span><span><canvas width="56" height="56"></canvas><em>Group</em></span></div>
+    <button type="button" class="btn crop-ok" id="crop-ok">Use photo</button>`);
+  const cv = document.getElementById('crop-c'), g = cv.getContext('2d'), zoomEl = document.getElementById('crop-z');
+  const S = cv.width, base = S / Math.min(W, H); // at zoom 1 the short side fills the square
+  let z = 1, cx = W / 2, cy = H / 2; // centre of the square, in photo pixels
+  const clamp = () => { const half = S / (2 * base * z); cx = Math.min(Math.max(cx, half), W - half); cy = Math.min(Math.max(cy, half), H - half); };
+  const drawTo = (c, size) => { const k = (size / S) * base * z, x = c.getContext('2d'); x.imageSmoothingQuality = 'high'; x.clearRect(0, 0, size, size); x.drawImage(img, size / 2 - cx * k, size / 2 - cy * k, W * k, H * k); };
+  const prevs = [...document.querySelectorAll('.crop-prev canvas')];
+  let raf = 0;
+  const draw = () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(() => { clamp(); drawTo(cv, S); for (const p of prevs) drawTo(p, p.width); }); };
+  draw();
+  zoomEl.oninput = () => { z = Number(zoomEl.value); draw(); };
+  // Drag and pinch (pointer events: one finger moves, two fingers zoom).
+  const pts = new Map(); let pinch0 = 0, z0 = 1;
+  const box = document.getElementById('crop');
+  box.style.touchAction = 'none';
+  box.addEventListener('pointerdown', (e) => { box.setPointerCapture(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]); if (pts.size === 2) { const [a, b] = [...pts.values()]; pinch0 = Math.hypot(a[0] - b[0], a[1] - b[1]); z0 = z; } });
+  box.addEventListener('pointermove', (e) => {
+    const was = pts.get(e.pointerId);
+    if (!was) return;
+    pts.set(e.pointerId, [e.clientX, e.clientY]);
+    if (pts.size === 2) {
+      const [a, b] = [...pts.values()];
+      z = Math.min(4, Math.max(1, (z0 * Math.hypot(a[0] - b[0], a[1] - b[1])) / (pinch0 || 1)));
+      zoomEl.value = String(z);
+    } else {
+      const px = box.getBoundingClientRect().width / S; // screen px per canvas px
+      cx -= (e.clientX - was[0]) / (px * base * z); cy -= (e.clientY - was[1]) / (px * base * z);
+    }
+    draw();
+  });
+  const up = (e) => { pts.delete(e.pointerId); };
+  box.addEventListener('pointerup', up); box.addEventListener('pointercancel', up);
+  document.getElementById('crop-ok').onclick = async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true; btn.textContent = 'Saving…';
+    try {
+      const make = async (size) => {
+        const c = document.createElement('canvas'); c.width = c.height = size;
+        clamp(); drawTo(c, size);
+        // WebP where the phone can make it, otherwise JPEG; lower the quality until it fits.
+        for (const [type, qs] of [['image/webp', [0.8, 0.7, 0.6]], ['image/jpeg', [0.82, 0.72, 0.6, 0.5]]]) {
+          for (const q of qs) { const b = await blobOf(c, type, q); if (b && b.type === type && b.size <= AV_MAX) return b; if (!b || b.type !== type) break; }
+        }
+        throw new Error('That photo could not be saved');
+      };
+      let big = await make(AV_BIG), small = await make(AV_SMALL);
+      if (big.type !== small.type) small = await (async () => { const c = document.createElement('canvas'); c.width = c.height = AV_SMALL; drawTo(c, AV_SMALL); return blobOf(c, big.type, 0.8); })();
+      const r = await ctx.api('/api/me/avatar', { method: 'PUT', body: { type: big.type, big: await b64Of(big), small: await b64Of(small) } });
+      ctx.setMyAvatar(r.v);
+      close();
+      ctx.toast('Photo saved');
+      redrawPhoto();
+    } catch (err) { ctx.toast(err.message); btn.disabled = false; btn.textContent = 'Use photo'; }
   };
 }

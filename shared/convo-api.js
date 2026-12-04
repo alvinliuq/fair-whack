@@ -29,6 +29,8 @@ export function registerConvoRoutes(d) {
   const pairOf = (x, y) => (x < y ? `${x}|${y}` : `${y}|${x}`);
   const isGroupKey = (k) => /^g:/.test(k);
   const qs = (n) => Array.from({ length: n }, () => '?').join(',');
+  // A group's circle: the first two other members, those with a profile photo first (5 Dec).
+  const facesFrom = (list, me) => list.filter((x) => x.id !== me).sort((a, b) => (b.avatar_v ? 1 : 0) - (a.avatar_v ? 1 : 0)).slice(0, 2).map((x) => ({ id: x.id, name: x.name }));
   // A sticker/GIF message keeps GIPHY's image in body as JSON ({ id, url, w, h, s: sticker?, t: title }).
   const gifOf = (b) => { try { const g = JSON.parse(b || ''); return g?.url ? { id: g.id, url: g.url, w: g.w, h: g.h, sticker: !!g.s, title: g.t || '' } : null; } catch { return null; } };
   const gifLabel = (b) => (gifOf(b)?.sticker === false ? '🎞️ GIF' : '✨ Sticker');
@@ -63,7 +65,7 @@ export function registerConvoRoutes(d) {
       const gid = key.slice(2), pair = key;
       const [g, list, mine] = await Promise.all([
         one(env, 'SELECT g.*, m.joined_at FROM chat_groups g JOIN chat_group_members m ON m.group_id = g.id AND m.user_id = ? WHERE g.id = ?', me, gid),
-        all(env, 'SELECT u.id, u.name, u.handle, u.chat_seen_at, m.joined_at FROM chat_group_members m JOIN users u ON u.id = m.user_id WHERE m.group_id = ? ORDER BY m.joined_at, u.name', gid),
+        all(env, 'SELECT u.id, u.name, u.handle, u.chat_seen_at, u.avatar_v, m.joined_at FROM chat_group_members m JOIN users u ON u.id = m.user_id WHERE m.group_id = ? ORDER BY m.joined_at, u.name', gid),
         one(env, 'SELECT * FROM chat_reads WHERE user_id = ? AND pair = ?', me, pair),
       ]);
       if (!g) {
@@ -157,7 +159,7 @@ export function registerConvoRoutes(d) {
             WHERE m.pair IN (${qs(pairs.length)}) AND m.created_at = (SELECT MAX(x.created_at) FROM chat_messages x WHERE x.pair = m.pair)`, ...pairs),
         all(env, `SELECT m.pair, COUNT(*) AS n FROM chat_messages m LEFT JOIN chat_reads r ON r.user_id = ? AND r.pair = m.pair
             WHERE m.pair IN (${qs(pairs.length)}) AND m.from_user <> ? AND m.deleted_at IS NULL AND m.created_at > COALESCE(r.read_at, '') GROUP BY m.pair`, me, ...pairs, me),
-        gids.length ? all(env, `SELECT m.group_id, u.id, u.name FROM chat_group_members m JOIN users u ON u.id = m.user_id WHERE m.group_id IN (${qs(gids.length)}) ORDER BY m.joined_at`, ...gids) : [],
+        gids.length ? all(env, `SELECT m.group_id, u.id, u.name, u.avatar_v FROM chat_group_members m JOIN users u ON u.id = m.user_id WHERE m.group_id IN (${qs(gids.length)}) ORDER BY m.joined_at`, ...gids) : [],
         all(env, `SELECT h.message_id FROM chat_hidden h WHERE h.user_id = ?`, me).then((r) => new Set(r.map((x) => x.message_id))),
       ]);
     }
@@ -194,7 +196,7 @@ export function registerConvoRoutes(d) {
       const visible = m && m.created_at >= floor;
       if (r?.cleared_at && !visible) continue;
       const list = memBy.get(g.id) || [];
-      chats.push({ key: pair, kind: 'group', title: titleOf(g, list, me), group: { id: g.id, name: g.name, count: list.length, owner: g.owner_id === me },
+      chats.push({ key: pair, kind: 'group', title: titleOf(g, list, me), group: { id: g.id, name: g.name, count: list.length, owner: g.owner_id === me, faces: facesFrom(list, me) },
         last: visible ? { text: preview(m, true), at: m.created_at, kind: m.kind, mine: m.from_user === me } : null,
         unread: visible ? unreadBy.get(pair) || 0 : 0, at: visible ? m.created_at : g.updated_at, ...prefs(pair) });
     }
@@ -288,6 +290,7 @@ export function registerConvoRoutes(d) {
         notice: g.notice ? { text: g.notice, by: c.members.find((u) => u.id === g.notice_by)?.name || null, at: g.notice_at } : null,
         members: c.members.map((u) => ({ id: u.id, name: u.name, handle: u.handle, status: st.get(u.id), owner: u.id === g.owner_id }))
           .sort((a, b) => (b.owner ? 1 : 0) - (a.owner ? 1 : 0)),
+        faces: facesFrom(c.members, me),
         approvals: approvals.map((a) => ({ id: a.id, userId: a.uid, name: a.name, by: a.by_name })) },
     };
   }

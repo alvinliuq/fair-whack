@@ -1819,3 +1819,42 @@ input, textarea, [contenteditable="true"] { -webkit-user-select: text; user-sele
 .pk-pr .save-line { font-size: 11.5px; }
 .pk-row { background: #fff; }
 .pk-row.on { background: var(--lilac-soft); }
+/* Profile photos (5 Dec): a photo lies over the initials circle; the initials stay underneath until it has loaded. */
+.avatar { position: relative; overflow: hidden; }
+.avatar > .av-img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; border-radius: 50%; background: #EEEAF8; }
+.avatar.huge { width: 84px; height: 84px; font-size: 30px; }
+/* Groups: 👥 until a member has a photo, then the circle splits between the first two other members. */
+.avatar.faces > .half { display: none; }
+.avatar.faces.show > .em { display: none; }
+.avatar.faces.show > .half { display: grid; position: absolute; top: 0; bottom: 0; left: 0; width: 100%; height: 100%; border-radius: 0; font-size: 11px; background: #EEEAF8; color: var(--grape); }
+.avatar.faces.show.two > .half { width: 50%; }
+.avatar.faces.show.two > .half + .half { left: 50%; border-left: 1.5px solid #fff; }
+.avatar.faces .half > .av-img { border-radius: 0; }
+.avatar.faces .em { font-style: normal; }
+/* Group chats: a small photo beside the first of someone's messages; their later ones line up with it. */
+.msg.them.gav { position: relative; padding-left: 32px; }
+.msg.them.gav > .avatar.mini { position: absolute; left: 0; top: 0; width: 26px; height: 26px; font-size: 10.5px; }
+/* Your profile: photo card. */
+.photo-card { display: flex; align-items: center; gap: 14px; padding: 14px; margin: 4px 0 14px; }
+.photo-card .avatar.huge { border: 0; padding: 0; cursor: pointer; overflow: visible; font: inherit; font-size: 30px; font-weight: 800; }
+.photo-card .avatar.huge > .av-img { border-radius: 50%; }
+.photo-card .ph-cam { position: absolute; right: -2px; bottom: -2px; z-index: 1; width: 28px; height: 28px; border-radius: 50%; background: var(--grape); border: 3px solid #fff; display: grid; place-items: center; box-sizing: border-box; }
+.photo-card .ph-cam svg { width: 14px; height: 14px; fill: none; stroke: #fff; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.photo-card .ph-tx { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.photo-card .ph-tx b { font-size: 17px; }
+.photo-card .ph-btns { display: flex; gap: 8px; margin-top: 6px; flex-wrap: wrap; }
+/* Crop sheet. */
+.crop { position: relative; width: 100%; max-width: 340px; aspect-ratio: 1; margin: 4px auto 0; border-radius: 16px; overflow: hidden; background: #241d38; }
+.crop canvas { display: block; width: 100%; height: 100%; }
+.crop-mask { position: absolute; inset: 0; pointer-events: none; border-radius: 16px; box-shadow: inset 0 0 0 9999px rgba(15, 10, 30, .55); -webkit-mask: radial-gradient(circle at 50% 50%, transparent 49.6%, #000 50%); mask: radial-gradient(circle at 50% 50%, transparent 49.6%, #000 50%); }
+.crop::after { content: ""; position: absolute; inset: 0; border-radius: 50%; border: 2px solid #fff; pointer-events: none; }
+.crop-hint { text-align: center; margin: 8px 0 4px; }
+#crop-z { display: block; width: 100%; max-width: 340px; margin: 0 auto; accent-color: var(--grape); }
+.crop-prev { display: flex; justify-content: center; align-items: flex-end; gap: 18px; margin: 12px 0 14px; }
+.crop-prev span { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.crop-prev canvas { border-radius: 50%; background: #EEEAF8; }
+.crop-prev span:nth-child(1) canvas { width: 64px; height: 64px; }
+.crop-prev span:nth-child(2) canvas { width: 40px; height: 40px; }
+.crop-prev span:nth-child(3) canvas { width: 28px; height: 28px; }
+.crop-prev em { font-style: normal; font-size: 11.5px; color: var(--ink-3); font-weight: 600; }
+.crop-ok { width: 100%; }

@@ -64,7 +64,7 @@ function renderList(d) {
   const soc = ctx.soc;
   const q = ($('#chat-q')?.value || '').trim();
   const row = (c) => {
-    const avatar = c.kind === 'group' ? `<span class="avatar grp ${c.gone ? 'gone' : ''}" aria-hidden="true">👥</span>` : `<span class="avatar">${E(soc.initials(c.title))}</span>`;
+    const avatar = c.kind === 'group' ? groupAv(c.group?.faces, c.gone ? 'gone' : '') : `<span class="avatar" data-av="${E(c.key)}">${E(soc.initials(c.title))}</span>`;
     return `<div class="swipe" data-key="${E(c.key)}" data-kind="${c.kind}" data-gone="${c.gone || ''}" data-count="${c.group?.count ?? ''}" data-name="${E(c.title)}"><button type="button" class="swipe-del" tabindex="-1" aria-label="Delete chat with ${E(c.title)}">${ctx.TRASH}</button>
       <a class="r chat-row ${c.unread ? 'new' : ''} ${c.gone ? 'gone' : ''}" href="${hashOf(c.key)}" data-key="${E(c.key)}">${avatar}
         <span class="n"><span class="top"><b>${E(c.title)}</b>${c.pinned ? '<span class="pin" title="Pinned">📌</span>' : ''}${c.muted ? '<span class="mute" title="Muted">🔕</span>' : ''}${c.last ? `<span class="small muted">${ago(c.last.at)}</span>` : ''}</span>
@@ -235,7 +235,7 @@ export async function convoPage(key) {
   addEventListener('fw:navigate', () => document.body.classList.remove('on-chat'), { once: true });
 
   app.innerHTML = `<div class="chat-head">
-      <a class="who-head" href="#/chatinfo/${enc(key)}" aria-label="Chat info">${isGroup ? '<span class="avatar grp" aria-hidden="true">👥</span>' : `<span class="avatar">${E(ctx.soc.initials(conv.title))}</span>`}
+      <a class="who-head" href="#/chatinfo/${enc(key)}" aria-label="Chat info">${isGroup ? groupAv(facesOf(conv)) : `<span class="avatar" data-av="${E(key)}">${E(ctx.soc.initials(conv.title))}</span>`}
         <span class="t"><b id="c-title">${E(conv.title)}</b><span class="small muted" id="c-sub"></span></span></a>
       ${isGroup ? '' : '<button class="linkbtn chat-addp" aria-label="Add people to start a group chat"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="4"/><path d="M2 21c0-4 3-6.5 7-6.5s7 2.5 7 6.5"/><path d="M19 8v6M16 11h6"/></svg></button>'}
       <a class="linkbtn chat-menu" href="#/chatinfo/${enc(key)}" aria-label="Chat info and settings">•••</a></div>
@@ -300,7 +300,10 @@ export async function convoPage(key) {
       if (day !== prevDay) { html += `<div class="day"><span>${dayLabel(m.createdAt)}</span></div>`; prevDay = day; prev = null; }
       if (m === firstUnread && !lineDone) { html += `<div class="unread-line" id="unread-line"><span>${unreadN} unread message${unreadN === 1 ? '' : 's'}</span></div>`; lineDone = true; }
       const showName = isGroup && !m.mine && m.kind !== 'event' && m.kind !== 'added' && (!prev || prev.from.id !== m.from.id || prev.kind === 'event');
-      html += renderMsg(m, { isGroup, showName, ticks: ticksFor(m), conv });
+      let one = renderMsg(m, { isGroup, showName, ticks: ticksFor(m), conv });
+      // Groups: a small photo beside the first of someone's messages, as on WhatsApp; their later ones line up with it.
+      if (isGroup && !m.mine && one.startsWith('<div class="msg them">')) one = `<div class="msg them gav">${showName ? `<span class="avatar mini" data-av="${E(m.from.id)}" aria-hidden="true">${E(ctx.soc.initials(m.from.name))}</span>` : ''}` + one.slice('<div class="msg them">'.length);
+      html += one;
       prev = m;
     }
     box.innerHTML = html;
@@ -430,7 +433,7 @@ export async function convoPage(key) {
     const opts = conv.group.members.filter((u) => u.status !== 'self' && u.name.toLowerCase().startsWith(part)).slice(0, 6);
     if (!opts.length) { el.hidden = true; return; }
     el.hidden = false;
-    el.innerHTML = opts.map((u) => `<button type="button" data-name="${E(u.name)}"><span class="avatar">${E(ctx.soc.initials(u.name))}</span>${E(u.name)}</button>`).join('');
+    el.innerHTML = opts.map((u) => `<button type="button" data-name="${E(u.name)}"><span class="avatar" data-av="${E(u.id)}">${E(ctx.soc.initials(u.name))}</span>${E(u.name)}</button>`).join('');
     el.onclick = (e) => {
       const b = e.target.closest('[data-name]');
       if (!b) return;
@@ -677,7 +680,7 @@ function renderMsg(m, { isGroup, showName, ticks, conv }) {
       you_blocked: '<div class="contact-st">You blocked this person</div>',
     }[c.status] || '';
     return `<div class="msg ${side}">${name}<div class="bubble prod" data-msg="${E(m.id)}">${fwd}<span class="lbl small">${m.mine ? 'You recommended a friend' : 'Recommended a friend'}</span>${q}
-      <div class="contact-card"><span class="avatar big">${E(ctx.soc.initials(c.name))}</span><span class="n"><b>${E(c.name)}</b><span class="small muted">User ID: ${E(c.handle || '')}</span></span></div>
+      <div class="contact-card"><span class="avatar big" data-av="${E(c.id)}">${E(ctx.soc.initials(c.name))}</span><span class="n"><b>${E(c.name)}</b><span class="small muted">User ID: ${E(c.handle || '')}</span></span></div>
       ${m.text ? `<div class="note">${mentionHtml(m.text, m, conv)}</div>` : ''}${act}${meta}</div>${chips}</div>`;
   }
   if (m.kind === 'product' && m.best) {
@@ -744,7 +747,7 @@ async function forwardSheet(m, fromKey) {
   const { api, toast } = ctx;
   const d = listCache || await api('/api/conv').catch(() => ({ chats: [] }));
   const chats = d.chats.filter((c) => !c.gone);
-  ctx.sheet(`<h3>Forward to…</h3><form id="fw-f"><div class="card list-rows friends-pick">${chats.map((c) => `<label class="r friend">${c.kind === 'group' ? '<span class="avatar grp" aria-hidden="true">👥</span>' : `<span class="avatar">${E(ctx.soc.initials(c.title))}</span>`}<span class="n"><b>${E(c.title)}</b>${c.key === fromKey ? '<span class="small muted">This chat</span>' : ''}</span><input type="checkbox" name="to" value="${E(c.key)}"></label>`).join('')}</div>
+  ctx.sheet(`<h3>Forward to…</h3><form id="fw-f"><div class="card list-rows friends-pick">${chats.map((c) => `<label class="r friend">${c.kind === 'group' ? groupAv(c.group?.faces) : `<span class="avatar" data-av="${E(c.key)}">${E(ctx.soc.initials(c.title))}</span>`}<span class="n"><b>${E(c.title)}</b>${c.key === fromKey ? '<span class="small muted">This chat</span>' : ''}</span><input type="checkbox" name="to" value="${E(c.key)}"></label>`).join('')}</div>
     <button class="btn" style="width:100%;margin-top:8px" disabled>Choose up to 5 chats</button></form>`);
   const f = $('#fw-f');
   const btn = f.querySelector('button');
@@ -767,7 +770,7 @@ async function forwardSheet(m, fromKey) {
 
 function approvalsSheet(conv, after) {
   const g = conv.group;
-  ctx.sheet(`<h3>Waiting for your approval</h3><div class="card list-rows">${(g.approvals || []).map((a) => `<div class="r" data-inv="${E(a.id)}"><span class="avatar">${E(ctx.soc.initials(a.name))}</span><span class="n"><b>${E(a.name)}</b><span class="small muted">Added by ${E(a.by || 'a member')}</span></span>
+  ctx.sheet(`<h3>Waiting for your approval</h3><div class="card list-rows">${(g.approvals || []).map((a) => `<div class="r" data-inv="${E(a.id)}"><span class="avatar" data-av="${E(a.userId || '')}">${E(ctx.soc.initials(a.name))}</span><span class="n"><b>${E(a.name)}</b><span class="small muted">Added by ${E(a.by || 'a member')}</span></span>
       <button class="btn small" data-ok="1">Approve</button><button class="btn small light" data-ok="0">Decline</button></div>`).join('')}</div>
     <p class="small muted">If someone asked to be asked first, they get an invitation after you approve.</p>`);
   $('#sheet .list-rows').onclick = async (e) => {
@@ -805,8 +808,8 @@ export async function infoPage(key) {
   const conv = d.conv, isGroup = conv.kind === 'group', g = conv.group;
   const reload = () => { convCache.delete(key); listCache = null; infoPage(key); };
   const muteLabel = conv.muted ? (conv.mutedUntil?.startsWith('9999') ? 'Muted · always' : `Muted until ${dayLabel(conv.mutedUntil)} ${hhmm(conv.mutedUntil)}`) : 'Notifications on';
-  const row = (p) => `<div class="r friend" data-pid="${E(p.id)}"><span class="avatar">${E(ctx.soc.initials(p.name))}</span><span class="n"><b>${E(p.name)}${p.owner ? ' <span class="owner-tag">Owner</span>' : ''}</b><span class="small muted">User ID: ${E(p.handle || '')}</span></span>${ctx.soc.groupMemberAction(p, g.id)}${g.isOwner && p.status !== 'self' ? `<button type="button" class="linkbtn small" data-manage="${E(p.id)}" aria-label="Manage ${E(p.name)}">•••</button>` : ''}</div>`;
-  app.innerHTML = `<div class="info-head">${isGroup ? '<span class="avatar grp huge" aria-hidden="true">👥</span>' : `<span class="avatar huge">${E(ctx.soc.initials(conv.title))}</span>`}
+  const row = (p) => `<div class="r friend" data-pid="${E(p.id)}"><span class="avatar" data-av="${E(p.id)}">${E(ctx.soc.initials(p.name))}</span><span class="n"><b>${E(p.name)}${p.owner ? ' <span class="owner-tag">Owner</span>' : ''}</b><span class="small muted">User ID: ${E(p.handle || '')}</span></span>${ctx.soc.groupMemberAction(p, g.id)}${g.isOwner && p.status !== 'self' ? `<button type="button" class="linkbtn small" data-manage="${E(p.id)}" aria-label="Manage ${E(p.name)}">•••</button>` : ''}</div>`;
+  app.innerHTML = `<div class="info-head">${isGroup ? groupAv(facesOf(conv), 'huge') : `<span class="avatar huge" data-av="${E(key)}">${E(ctx.soc.initials(conv.title))}</span>`}
       <h1>${E(conv.title)}</h1><p class="small muted">${isGroup ? `Group · ${g.members.length} people` : `User ID: ${E(conv.friend.handle || '')}`}</p>
       <div class="info-actions">
         <a class="ia" href="${hashOf(key)}"><span>💬</span>Chat</a>
@@ -981,4 +984,12 @@ function gifSheet(onPick) {
     rememberGif(g); close(); onPick(g);
   };
   tabs(); load();
+}
+
+// ---------- profile photos in group circles (5 Dec) ----------
+// A group shows 👥 until one of its first two other members has a photo; then the circle splits between them.
+const facesOf = (conv) => conv.group?.faces || [];
+function groupAv(faces, cls = '') {
+  const f = (faces || []).slice(0, 2);
+  return `<span class="avatar grp faces ${f.length > 1 ? 'two' : ''} ${cls}" aria-hidden="true"><i class="em">👥</i>${f.map((u) => `<span class="avatar half" data-av="${E(u.id)}">${E(ctx.soc.initials(u.name || ''))}</span>`).join('')}</span>`;
 }

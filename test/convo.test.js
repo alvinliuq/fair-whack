@@ -20,9 +20,10 @@ function setup() {
       const r = await handle(new Request(`http://x${p}`, { method: method || (body ? 'POST' : 'GET'), headers: { Cookie: cookie }, body: body ? JSON.stringify(body) : undefined }), env);
       return { status: r.status, ...(await r.json()) };
     };
+    const raw = (p) => handle(new Request(`http://x${p}`, { headers: { Cookie: cookie } }), env);
     const id = (await res.json()).user.id;
     await call('/api/social');
-    return { call, id };
+    return { call, raw, id };
   };
   const befriend = async (x, y) => {
     const h = (await y.call('/api/social')).me.handle;
@@ -292,4 +293,31 @@ test('share several products from My List at once: order kept, note last, limit 
   const gr = await a.call(`/api/conv/${k('g:' + g.id)}/products`, { product_ids: eleven.slice(0, 10) });
   assert.equal(gr.messages.length, 10);
   assert.ok(gr.messages.every((m) => m.kind === 'product'));
+});
+
+test('profile photos: upload (checked and size-limited), versions in one batch, served, removed', async () => {
+  const { person, befriend, env } = setup();
+  const a = await person('Ann'), b = await person('Ben');
+  await befriend(a, b);
+  const webp = (n) => { const x = new Uint8Array(n); x.set([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50]); return btoa(String.fromCharCode(...x)); };
+  assert.equal((await a.call('/api/me')).user.avatar, null);
+  // Only WebP/JPEG, only under 60 KB, and the bytes must match the type.
+  assert.equal((await a.call('/api/me/avatar', { type: 'image/png', big: webp(100), small: webp(50) }, 'PUT')).status, 400);
+  assert.equal((await a.call('/api/me/avatar', { type: 'image/jpeg', big: webp(100), small: webp(50) }, 'PUT')).status, 400);
+  const huge = btoa(String.fromCharCode(...new Uint8Array(61 * 1024).fill(65)));
+  assert.equal((await a.call('/api/me/avatar', { type: 'image/webp', big: huge, small: webp(50) }, 'PUT')).status, 400);
+  const r = await a.call('/api/me/avatar', { type: 'image/webp', big: webp(300), small: webp(120) }, 'PUT');
+  assert.ok(r.v);
+  assert.equal((await a.call('/api/me')).user.avatar, r.v);
+  const v = await b.call(`/api/avatars?ids=${encodeURIComponent(a.id)},${encodeURIComponent(b.id)}`);
+  assert.deepEqual(v.avatars, { [a.id]: r.v });
+  const pic = await b.raw(`/api/avatar/${encodeURIComponent(a.id)}/l?v=${r.v}`);
+  assert.equal(pic.status, 200);
+  assert.equal(pic.headers.get('Content-Type'), 'image/webp');
+  assert.match(pic.headers.get('Cache-Control'), /immutable/);
+  assert.equal((await pic.arrayBuffer()).byteLength, 300);
+  assert.equal((await (await b.raw(`/api/avatar/${encodeURIComponent(a.id)}/s`)).arrayBuffer()).byteLength, 120);
+  await a.call('/api/me/avatar', null, 'DELETE');
+  assert.deepEqual((await b.call(`/api/avatars?ids=${encodeURIComponent(a.id)}`)).avatars, {});
+  assert.equal((await b.raw(`/api/avatar/${encodeURIComponent(a.id)}/s`)).status, 404);
 });

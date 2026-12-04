@@ -20,6 +20,7 @@ import { registerChatRoutes } from './chat-api.js';
 import { registerGroupRoutes } from './group-api.js';
 import { registerConvoRoutes } from './convo-api.js';
 import { registerGiphyRoutes } from './giphy-api.js';
+import { registerAvatarRoutes } from './avatar-api.js';
 import { registerBadgeRoutes, badgeCleanup } from './badges.js';
 import * as servo from './servo.js';
 import { VERIFY_TTL_MS, checkProduct, applyLive, plausible } from './live-price.js';
@@ -246,7 +247,7 @@ route('GET', '/api/me', async ({ user, env }) => {
   const listRemovals = (await env.DB.prepare(`SELECT id, product_name AS name, retailer, created_at AS at FROM list_removals
       WHERE user_id = ? AND seen_at IS NULL ORDER BY created_at DESC LIMIT 20`).bind(user.id).all().catch(() => ({ results: [] }))).results;
   return json({
-  user: { id: user.id, name: user.name, isAdmin: !!user.is_admin, brandAlerts: user.brand_alerts !== 0 },
+  user: { id: user.id, name: user.name, isAdmin: !!user.is_admin, brandAlerts: user.brand_alerts !== 0, avatar: user.avatar_v || null },
   profile: profileOf(user),
   needsProfile: !user.profile_done_at,
   vapidPublicKey: env.VAPID_PUBLIC_KEY || null,
@@ -2167,6 +2168,7 @@ route('POST', '/api/admin/users', async ({ env, user, request }) => {
       ...badgeCleanup(db, src.id),
       db.prepare('DELETE FROM notifications WHERE user_id = ?').bind(src.id),
       db.prepare('DELETE FROM match_hidden WHERE user_id = ?').bind(src.id),
+      db.prepare('DELETE FROM user_avatars WHERE user_id = ?').bind(src.id),
       // Search counts stay (they feed the popular searches) but no longer point at a person.
       db.prepare('UPDATE search_log SET user_id = NULL WHERE user_id = ?').bind(src.id),
       db.prepare('INSERT INTO removed_users (id, name, removed_at, removed_by) VALUES (?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET removed_at = excluded.removed_at, removed_by = excluded.removed_by').bind(src.id, src.name, nowIso(), user.id),
@@ -2220,6 +2222,10 @@ route('POST', '/api/admin/users', async ({ env, user, request }) => {
         age_range = COALESCE(age_range, ?), gender = COALESCE(gender, ?), household_size = COALESCE(household_size, ?),
         fav_categories = COALESCE(fav_categories, ?), profile_done_at = COALESCE(profile_done_at, ?) WHERE id = ?`)
       .bind(src.created_at, src.last_active_at, src.age_range, src.gender, src.household_size, src.fav_categories, src.profile_done_at, dst.id),
+    // A photo moves across only if the target has none.
+    db.prepare('UPDATE OR IGNORE user_avatars SET user_id = ? WHERE user_id = ?').bind(dst.id, src.id),
+    db.prepare('UPDATE users SET avatar_v = COALESCE(avatar_v, ?) WHERE id = ?').bind(src.avatar_v || null, dst.id),
+    db.prepare('DELETE FROM user_avatars WHERE user_id = ?').bind(src.id),
     db.prepare('DELETE FROM users WHERE id = ?').bind(src.id),
   );
   await db.batch(stmts);
@@ -2447,6 +2453,7 @@ registerChatRoutes(chat);
 registerGroupRoutes(chat);
 registerConvoRoutes(chat);
 registerGiphyRoutes(chat);
+registerAvatarRoutes(chat);
 /** A removed or merged-away tester's chats go (friendships end either way). */
 function chatCleanup(db, id) {
   return [
