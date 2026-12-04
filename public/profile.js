@@ -48,6 +48,8 @@ export async function more() {
     <div class="save-grid">${MODULES.map((m) => `<a class="save-card" href="#/${m.id}"><span class="ic" aria-hidden="true">${m.icon}</span><b>${m.title}</b><span>${m.blurb}</span>${m.live ? '' : '<em>Coming soon</em>'}</a>`).join('')}</div>
     <h2 class="sec-title">Your profile</h2>
     <div id="pc">${cache ? '' : mainCard(0, 'Loading…', '#/profile')}</div>
+    <h2 class="sec-title">Your badges</h2>
+    <div id="bdmore"></div>
     <h2 class="sec-title">Settings</h2>
     <div class="card menu">
       <a href="#/alerts"><span class="ic">🔔</span><span>Alerts<span class="sub">Turn special alerts on or off for this device</span></span></a>
@@ -59,6 +61,7 @@ export async function more() {
     </div>
     <p class="small muted center" style="margin-top:20px">Fair Whack FW2.2 internal beta · for testers only · please don't share screenshots outside the team</p>`;
   document.getElementById('logout').onclick = ctx.logout;
+  ctx.badges?.().then((m) => m.moreCard(document.getElementById('bdmore'))).catch(() => {});
   const billsEl = () => document.querySelector('.save-card[href="#/bills"] span:not(.ic)');
   const old = snap();
   if (old) { document.getElementById('pc').innerHTML = mainCard(old.p, esc(old.tip), '#/profile'); if (old.short && billsEl()) billsEl().textContent = old.short; }
@@ -66,6 +69,7 @@ export async function more() {
   try {
     const d = await load();
     const p = pct(SECTIONS.map((s) => progress(s, d.answers)));
+    if (p >= 80) ctx.badgeEvent?.('profile80');
     const tip = nextTip(d);
     snap({ ...(snap() || {}), p, tip });
     const el = document.getElementById('pc');
@@ -128,6 +132,7 @@ export async function hub() {
   const d = await load();
   const sum = progress(sectionById('bills'), d.answers).unlocked ? await billsSummary().catch(() => null) : null;
   const p = pct(SECTIONS.map((s) => progress(s, d.answers)));
+  if (p >= 80) ctx.badgeEvent?.('profile80');
   app.innerHTML = `<a class="back" href="#/more">‹ More</a><h1>Your profile</h1>
     <p class="lead">The more you tell us, the better we can match specials and plans to your home, and the more you can save. Everything here is optional.</p>
     ${mainCard(p, esc(nextTip(d)))}
@@ -339,6 +344,7 @@ async function billsPage(q) {
   if (fuel === 'gas' && r.ready === false && !r.best) { el.innerHTML = finish('Tell us about your gas', 'Is your home on mains gas, and what do you use it for?'); return; }
   if (r.noPlans) { el.innerHTML = '<div class="card"><b>No plans found for your postcode yet</b><p class="small muted" style="margin:6px 0 0">Plan data is refreshed every Sunday. If your postcode is right, let us know.</p></div>'; return; }
   const cur = r.current?.total, best = r.best || [];
+  if (best.length) ctx.badgeEvent?.('bills'); // Bill Buster: saw the savings estimate
   const save = cur && best[0] ? Math.max(0, cur - best[0].year) : 0;
   const basis = { bill: 'from your last bill', retailer: `a typical ${esc(r.current?.brand || '')} plan, estimated for your home`, standing: 'the standard default offer, estimated for your home', typical: 'a typical plan, estimated for your home' }[r.current?.basis] || '';
   const net = r.networks?.length > 1 ? `<div class="card net"><b>Which ${fuel === 'gas' ? 'gas' : 'electricity'} network is on your bill?</b>

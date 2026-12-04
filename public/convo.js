@@ -781,7 +781,7 @@ export async function infoPage(key) {
         <button class="ia" id="i-mute"><span>${conv.muted ? '🔕' : '🔔'}</span>${conv.muted ? 'Unmute' : 'Mute'}</button>
         <button class="ia" id="i-pin"><span>📌</span>${conv.pinned ? 'Unpin' : 'Pin'}</button>
         ${isGroup ? '<button class="ia" id="i-add"><span>➕</span>Add</button>' : '<button class="ia" id="i-group"><span>👥</span>Group</button>'}
-      </div><p class="small muted">${muteLabel}</p></div>
+      </div><p class="small muted">${muteLabel}</p>${isGroup ? '' : '<div id="i-badges"></div>'}</div>
     <div class="sec-head"><h2>Shared deals</h2></div><div id="deals"><p class="small muted">Loading…</p></div>
     ${isGroup ? `
       ${g.isOwner && g.approvals?.length ? `<button class="g-approve" id="i-approve">👋 ${g.approvals.length} waiting for your approval</button>` : ''}
@@ -800,6 +800,7 @@ export async function infoPage(key) {
         <button data-act="report"><span class="ic">🚩</span><span>Report ${E(conv.title)}</span></button>
         <button data-act="block" class="danger"><span class="ic">⛔</span><span>Block ${E(conv.title)}<span class="sub">Ends the chat. They can't message or add you</span></span></button>
       </div>`}`;
+  if (!isGroup && conv.friend?.id) ctx.badges?.().then((m) => m.friendShowcase(document.getElementById('i-badges'), conv.friend.id)).catch(() => {});
   const soc = ctx.soc;
   $('#i-mute').onclick = () => (conv.muted ? setPrefs(key, { mute: null }, 'Unmuted', reload) : muteSheet(key, reload));
   $('#i-pin').onclick = () => setPrefs(key, { pin: !conv.pinned }, conv.pinned ? 'Unpinned' : 'Pinned', reload);

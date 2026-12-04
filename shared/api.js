@@ -19,6 +19,7 @@ import { registerShareRoutes } from './share-api.js';
 import { registerChatRoutes } from './chat-api.js';
 import { registerGroupRoutes } from './group-api.js';
 import { registerConvoRoutes } from './convo-api.js';
+import { registerBadgeRoutes, badgeCleanup } from './badges.js';
 import * as servo from './servo.js';
 import { VERIFY_TTL_MS, checkProduct, applyLive, plausible } from './live-price.js';
 import { ZYTE_MONTHLY_STOP_USD } from './budget.js';
@@ -2058,6 +2059,7 @@ route('POST', '/api/admin/users', async ({ env, user, request }) => {
       db.prepare('DELETE FROM friendships WHERE a = ? OR b = ?').bind(src.id, src.id),
       db.prepare('DELETE FROM shares WHERE from_user = ? OR to_user = ?').bind(src.id, src.id),
       ...chatCleanup(db, src.id),
+      ...badgeCleanup(db, src.id),
       db.prepare('DELETE FROM notifications WHERE user_id = ?').bind(src.id),
       db.prepare('DELETE FROM match_hidden WHERE user_id = ?').bind(src.id),
       // Search counts stay (they feed the popular searches) but no longer point at a person.
@@ -2103,6 +2105,10 @@ route('POST', '/api/admin/users', async ({ env, user, request }) => {
     db.prepare('DELETE FROM match_hidden WHERE user_id = ?').bind(src.id),
     db.prepare('DELETE FROM friendships WHERE a = ? OR b = ?').bind(src.id, src.id),
     ...chatCleanup(db, src.id),
+    // Badges: days opened, app events and check-in points move; badges are worked out again for the merged person.
+    ...['user_checkins', 'user_events'].map((t) => db.prepare(`UPDATE OR IGNORE ${t} SET user_id = ? WHERE user_id = ?`).bind(dst.id, src.id)),
+    db.prepare("UPDATE OR IGNORE points_ledger SET user_id = ? WHERE user_id = ? AND kind = 'checkin'").bind(dst.id, src.id),
+    ...badgeCleanup(db, src.id),
     db.prepare('UPDATE user_reports SET user_id = ? WHERE user_id = ?').bind(dst.id, src.id),
     // Keep the earlier join date and the later activity; fill in the profile if the target never did theirs.
     db.prepare(`UPDATE users SET created_at = MIN(created_at, ?), last_active_at = NULLIF(MAX(COALESCE(last_active_at, ''), COALESCE(?, '')), ''),
@@ -2356,6 +2362,9 @@ function chatCleanup(db, id) {
   ];
 }
 registerShareRoutes({ route, json, HttpError, body, nowIso, COLS, pub, ACT, ensureSocial, requestFriend, readSession, verifyOne });
+
+// ---------- Badges, points and check-ins (shared/badges.js, 4 Dec) ----------
+registerBadgeRoutes({ route, json, HttpError, body, nowIso });
 
 // ---------- entry ----------
 export async function handle(request, env, ctx) {

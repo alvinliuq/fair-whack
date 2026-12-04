@@ -36,6 +36,7 @@ export async function meSheet() {
   const s = await socialData().catch(() => null);
   const badge = (n) => (n ? `<span class="pill">${n}</span>` : '');
   sheet(`<div class="me-head"><span class="avatar big">${esc(initials(state.me.name))}</span><div><b>${esc(state.me.name)}</b>${s ? `<div class="small muted">User ID: ${esc(s.me.handle)}</div>` : ''}</div></div>
+    <div id="me-badges"></div>
     <div class="card menu">
       <a href="#/account"><span class="ic">👤</span><span>My account<span class="sub">Name and User ID</span></span></a>
       <a href="#/profile"><span class="ic">📋</span><span>My profile<span class="sub">You and your family, fuel, bills</span></span></a>
@@ -48,6 +49,8 @@ export async function meSheet() {
     </div>`, null, () => ctx.markMe(false));
   ctx.markMe(true);
   $('#me-out').onclick = ctx.logout;
+  ctx.badges?.().then((m) => m.meCard(document.getElementById('me-badges'))).catch(() => {});
+  document.getElementById('me-badges')?.addEventListener('click', () => { $('#sheet').hidden = true; });
   document.querySelectorAll('#sheet .menu a').forEach((a) => a.addEventListener('click', () => { $('#sheet').hidden = true; }));
 }
 

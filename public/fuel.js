@@ -149,6 +149,7 @@ function watchView(onMove) {
 const st = { tab: 'near', center: null, pending: null, me: null, list: false, sel: null, route: null, points: [], corridor: 1, stations: [] };
 
 export async function page(q) {
+  ctx.badgeEvent?.('fuel'); // Servo Sleuth: days the Fuel page was opened
   const { app, esc } = ctx;
   st.tab = ['near', 'route', 'saved'].includes(q?.get('tab')) ? q.get('tab') : st.tab || 'near';
   const prof = await ctx.api('/api/household').catch(() => ({ answers: {} }));
@@ -405,6 +406,7 @@ async function routeTab() {
     document.getElementById('fz-info').textContent = 'Working out the route…';
     let route;
     try { route = await computeRoute(st.points); } catch (e) { document.getElementById('fz-info').textContent = e.message; return; }
+    ctx.badgeEvent?.('route'); // Road Tripper
     st.route = route;
     const reload = async (force) => {
       const seq = ++vw.seq;

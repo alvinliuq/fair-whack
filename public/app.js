@@ -1899,14 +1899,22 @@ async function maybeAskPush() {
 const logout = async () => { await api('/api/logout', { method: 'POST' }); state.me = null; state.saved = new Map(); state.savedTwins = new Map(); fwGo('#/login'); };
 let profMod;
 async function prof() {
-  if (!profMod) { profMod = await import('/profile.js?v=17'); profMod.init({ api, esc, toast, app, state, logout, setHomeStores: (stores) => saveHomePick({ ...homePick(), stores: stores.filter((r) => STORES.includes(r)) }) }); }
+  if (!profMod) { profMod = await import('/profile.js?v=18'); profMod.init({ api, esc, toast, app, state, logout, badges: bdg, badgeEvent, setHomeStores: (stores) => saveHomePick({ ...homePick(), stores: stores.filter((r) => STORES.includes(r)) }) }); }
   return profMod;
 }
 views.more = async () => (await prof()).more();
+// Badges, points and check-ins (4 Dec, public/badges.js): Me menu card, My badges page, unlock pop-ups.
+let bdgMod;
+async function bdg() {
+  if (!bdgMod) { bdgMod = await import('/badges.js?v=1'); bdgMod.init({ api, esc, toast, app, state, sheet }); }
+  return bdgMod;
+}
+const badgeEvent = (kind) => { bdg().then((m) => m.event(kind)).catch(() => {}); };
+views.badges = async () => (await bdg()).wallPage();
 // Friends and sharing (Me button, top right on every page).
 let socMod;
 async function soc() {
-  if (!socMod) { socMod = await import('/social.js?v=18'); socMod.init({ api, esc, toast, app, state, logout, sheet, RET, money, thumb, heart, ago, tile, markMe, refreshHearts, bindSwipe, TRASH }); }
+  if (!socMod) { socMod = await import('/social.js?v=19'); socMod.init({ api, esc, toast, app, state, logout, sheet, badges: bdg, RET, money, thumb, heart, ago, tile, markMe, refreshHearts, bindSwipe, TRASH }); }
   return socMod;
 }
 // FW2.2 "Your Brands, Your Deals" (public/brands.js): Home rail, campaign pages, brand alerts, Admin → Brand deals.
@@ -1935,8 +1943,8 @@ let cvMod;
 async function cv() {
   if (!cvMod) {
     const s = await soc();
-    cvMod = await import('/convo.js?v=6');
-    cvMod.init({ api, esc, toast, app, state, sheet, RET, money, thumb, ago, tile, heart, refreshHearts, bindSwipe, TRASH, soc: s });
+    cvMod = await import('/convo.js?v=7');
+    cvMod.init({ api, esc, toast, app, state, sheet, badges: bdg, RET, money, thumb, ago, tile, heart, refreshHearts, bindSwipe, TRASH, soc: s });
   }
   return cvMod;
 }
@@ -2024,7 +2032,7 @@ views.bills = async (q) => (await prof()).modulePage('bills', q);
 views.fueltest = async () => (await prof()).modulePage('fueltest');
 let fuelMod;
 views.fuel = async (q) => {
-  if (!fuelMod) { fuelMod = await import('/fuel.js?v=11'); fuelMod.init({ api, esc, toast, app, state, sheet, profileChanged: () => profMod?.invalidate() }); }
+  if (!fuelMod) { fuelMod = await import('/fuel.js?v=12'); fuelMod.init({ api, esc, toast, app, state, sheet, badgeEvent, profileChanged: () => profMod?.invalidate() }); }
   return fuelMod.page(q);
 };
 
@@ -2380,6 +2388,7 @@ async function route() {
       [state.meta] = await Promise.all([api('/api/meta').catch(() => null), loadSaved().catch(() => {})]);
       applyStores(state.meta);
       if (!r.needsProfile) setTimeout(() => verifyList(), 1500); // opening the app: confirm My List prices
+      if (!r.needsProfile) setTimeout(() => bdg().then((m) => m.start()).catch(() => {}), 2500); // daily check-in, new badges
     } catch { return; } // api() sends to login
   }
   if (state.me) document.body.classList.remove('anon');
@@ -2396,6 +2405,8 @@ async function route() {
   $('#sheet').hidden = true;
   // Friend requests badge: checked at most once a minute, not on every page.
   if (state.me && !state.needsProfile && Date.now() - (route.badgeAt || 0) > 60000) { route.badgeAt = Date.now(); soc().then((m) => m.refreshBadge()).catch(() => {}); }
+  // New badges after something worth one (list, alerts, shares…): looked for at most every 45 seconds.
+  if (state.me && !state.needsProfile && bdgMod && Date.now() - (route.bdgAt || 0) > 45000) { route.bdgAt = Date.now(); bdgMod.poke(); }
   const isHome = !parts.length || name === 'home';
   // Only keep it if Home is really what's on screen (a page that finished loading late must never be kept as Home).
   if (keptHome.leaving && !app.querySelector('.home-search')) { keptHome.leaving = false; keptHome.nodes = null; }
