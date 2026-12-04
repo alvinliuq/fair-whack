@@ -1727,7 +1727,9 @@ input, textarea, [contenteditable="true"] { -webkit-user-select: text; user-sele
 /* Share from My List, several at once (5 Dec): tick up to 10, one Send button pinned at the bottom, the note under it.
    Rows: picture | name (1 line) + store (2nd line) | price | tick, in columns so prices and ticks line up. */
 .sheet .panel h3.pk-title { margin: 0 0 2px; }
-.pk-lim { margin: 0 0 10px; text-align: right; font-size: 12.5px; font-weight: 600; color: var(--ink-3); }
+.pk-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 0 0 8px; }
+.pk-bar .fold-all { margin: 0; padding: 4px 0; }
+.pk-lim { margin: 0 0 0 auto; text-align: right; font-size: 12.5px; font-weight: 600; color: var(--ink-3); }
 .pk-lim.on { color: var(--grape); font-weight: 700; }
 .pk-multi { padding: 0; overflow: hidden; }
 .pk-row { display: grid; grid-template-columns: 48px minmax(0, 1fr) auto 24px; align-items: center; column-gap: 12px; width: 100%; padding: 10px 14px; border: 0; border-bottom: 1px solid var(--line); background: #fff; font: inherit; color: inherit; text-align: left; cursor: pointer; }

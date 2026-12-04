@@ -58,6 +58,8 @@ function toast(msg, action) {
 }
 
 async function api(path, opts = {}) {
+  // Any change to My List makes the chat's "Share from My List" copy out of date.
+  if (opts.method && opts.method !== 'GET' && /^\/api\/(lists|items)\b/.test(path)) socMod?.forgetList?.();
   const res = await fetch(path, {
     method: opts.method || 'GET',
     headers: opts.body ? { 'Content-Type': 'application/json' } : {},
@@ -1914,7 +1916,7 @@ views.badges = async () => (await bdg()).wallPage();
 // Friends and sharing (Me button, top right on every page).
 let socMod;
 async function soc() {
-  if (!socMod) { socMod = await import('/social.js?v=23'); socMod.init({ api, esc, toast, app, state, logout, sheet, badges: bdg, RET, money, thumb, heart, ago, tile, markMe, refreshHearts, bindSwipe, TRASH }); }
+  if (!socMod) { socMod = await import('/social.js?v=24'); socMod.init({ api, esc, toast, app, state, logout, sheet, badges: bdg, RET, money, thumb, heart, ago, tile, markMe, refreshHearts, bindSwipe, TRASH }); }
   return socMod;
 }
 // FW2.2 "Your Brands, Your Deals" (public/brands.js): Home rail, campaign pages, brand alerts, Admin → Brand deals.
@@ -1943,7 +1945,7 @@ let cvMod;
 async function cv() {
   if (!cvMod) {
     const s = await soc();
-    cvMod = await import('/convo.js?v=11');
+    cvMod = await import('/convo.js?v=12');
     cvMod.init({ api, esc, toast, app, state, sheet, badges: bdg, RET, money, thumb, ago, tile, heart, refreshHearts, bindSwipe, TRASH, soc: s });
   }
   return cvMod;

@@ -1071,13 +1071,26 @@ const setShareFolded = (set) => { try { localStorage.setItem(SHARE_FOLD, JSON.st
  * sending; the note goes once, after the products. The title and the Send area stay put; only the list scrolls
  * (and never drags the chat behind it). Products are grouped by category like My List, and a category can be folded.
  */
+// My List for the share sheet, kept for 2 minutes and fetched ahead (when a chat opens, when ＋ is tapped), so the
+// sheet usually opens at once.
+let listMem = null;
+export const forgetList = () => { listMem = null; };
+export function prefetchList(force) {
+  if (force || !listMem || Date.now() - listMem.at > 120e3) {
+    const m = { at: Date.now(), p: ctx.api('/api/lists') };
+    m.p.catch(() => { if (listMem === m) listMem = null; });
+    listMem = m;
+  }
+  return listMem.p;
+}
 export async function pickFromList(friend, onSend) {
-  const { sheet, api, esc, toast, thumb, RET, money } = ctx;
-  sheet(`<h3>Share from My List</h3><p class="muted">Loading…</p>`);
+  const { sheet, esc, toast, thumb, RET, money } = ctx;
+  const ready = listMem && Date.now() - listMem.at <= 120e3;
+  if (!ready) sheet(`<h3>Share from My List</h3><p class="muted">Loading…</p>`);
   let items = [], cats = [];
-  try { const d = await api('/api/lists'); items = d.lists[0]?.items || []; cats = d.categories || []; } catch (e) { toast(e.message); }
+  try { const d = await prefetchList(); items = d.lists[0]?.items || []; cats = (d.categories || []).map((c) => c.name); } catch (e) { toast(e.message); }
   const sh = $('#sheet');
-  if (sh.hidden) return;
+  if (!ready && sh.hidden) return;
   if (!items.length) { sheet('<h3>Share from My List</h3><div class="empty" style="margin:0"><b>Your list is empty</b>Open any product and tap Share to send it to a friend.</div>'); return; }
   // Categories in My List's order; anything without one goes last.
   const order = [...cats, ...new Set(items.map((it) => it.category || 'Other').filter((c) => !cats.includes(c)))];
@@ -1087,7 +1100,7 @@ export async function pickFromList(friend, onSend) {
   const body = groups.length > 1
     ? groups.map(([c, l]) => `<section class="cat-sec pk-sec ${folded.has(c) ? 'shut' : ''}" data-cat="${esc(c)}"><button type="button" class="cat-h" aria-expanded="${!folded.has(c)}"><span class="chev" aria-hidden="true">›</span>${esc(c)}<span class="cnt">${l.length}</span><span class="pk-on"></span></button><div class="card pk-multi">${l.map(row).join('')}</div></section>`).join('')
     : `<div class="card pk-multi">${items.map(row).join('')}</div>`;
-  sheet(`<div class="pk-head"><h3 class="pk-title">Share from My List</h3><p class="pk-lim">At most ${SHARE_MAX} products in 1 send</p></div>
+  sheet(`<div class="pk-head"><h3 class="pk-title">Share from My List</h3><div class="pk-bar">${groups.length > 1 ? '<button type="button" class="fold-all pk-fold"></button>' : '<span></span>'}<p class="pk-lim">At most ${SHARE_MAX} products in 1 send</p></div></div>
     <div class="pk-scroll">${body}</div>
     <div class="pk-dock"><button type="button" class="btn pk-go" disabled>Choose products to send</button>
       <input id="pk-note" class="pk-note" maxlength="200" placeholder="Add a note (optional)" aria-label="Note, sent after the products"></div>`);
@@ -1108,6 +1121,17 @@ export async function pickFromList(friend, onSend) {
   sh.addEventListener('touchmove', onMove, { passive: false });
   const unbind = () => { sh.removeEventListener('touchstart', onStart); sh.removeEventListener('touchmove', onMove); };
   new MutationObserver((_, o) => { if (sh.hidden || !sh.contains(panel)) { unbind(); o.disconnect(); } }).observe(sh, { attributes: true, childList: true });
+  // "Collapse all" / "Expand all", as on My List.
+  const foldBtn = $('#sheet .pk-fold');
+  const syncFold = () => { if (!foldBtn) return; const secs = [...scroller.querySelectorAll('.pk-sec')]; foldBtn.textContent = secs.every((x) => x.classList.contains('shut')) ? 'Expand all' : 'Collapse all'; };
+  foldBtn?.addEventListener('click', () => {
+    const secs = [...scroller.querySelectorAll('.pk-sec')];
+    const shut = !secs.every((x) => x.classList.contains('shut'));
+    const f = shareFolded();
+    for (const sec of secs) { sec.classList.toggle('shut', shut); sec.querySelector('.cat-h').setAttribute('aria-expanded', !shut); if (shut) f.add(sec.dataset.cat); else f.delete(sec.dataset.cat); }
+    setShareFolded(f); syncFold();
+  });
+  syncFold();
   const rows = [...scroller.querySelectorAll('[data-pid]')];
   const picked = []; // in the order tapped
   const update = () => {
@@ -1132,7 +1156,7 @@ export async function pickFromList(friend, onSend) {
     if (h) {
       const sec = h.closest('.pk-sec'), c = sec.dataset.cat, shut = !sec.classList.contains('shut');
       sec.classList.toggle('shut', shut); h.setAttribute('aria-expanded', !shut);
-      const f = shareFolded(); if (shut) f.add(c); else f.delete(c); setShareFolded(f);
+      const f = shareFolded(); if (shut) f.add(c); else f.delete(c); setShareFolded(f); syncFold();
       return;
     }
     const r = e.target.closest('[data-pid]');
