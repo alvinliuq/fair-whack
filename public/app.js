@@ -1596,8 +1596,9 @@ function listBody(l, cats) {
   const folded = listFolded();
   return groups.map(([c, rows]) => { const shut = folded.has(c); const sp = l.items.filter((i) => i.category === c && i.best.special).length;
     // 5 Dec, option B: one white card per category — icon tile, name, then count + lime "on special" pill on the right.
-    return `<section class="cat-sec mcat ${shut ? 'shut' : ''}" data-cat="${esc(c)}"><div class="card"><button type="button" class="cat-h" aria-expanded="${!shut}"><span class="cic" aria-hidden="true">${catIcon(c)}</span><span class="cn">${esc(c)}</span><span class="crt"><span class="cc">${rows.length} item${rows.length === 1 ? '' : 's'}</span>${sp ? `<span class="csp">${sp} on special</span>` : ''}</span><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="list-rows">${rows.join('')}</div></div></section>`; }).join('');
+    return `<section class="cat-sec mcat ${shut ? 'shut' : ''}" data-cat="${esc(c)}"><div class="card"><button type="button" class="cat-h" aria-expanded="${!shut}"><span class="cic" aria-hidden="true">${catIcon(c)}</span><span class="cn">${esc(c)}</span><span class="cpc">${sp ? `<span class="csp">${sp} on special</span>` : ''}</span><span class="cc">${rows.length} item${rows.length === 1 ? '' : 's'}</span><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="list-rows">${rows.join('')}</div></div></section>`; }).join('');
 }
+const UPDOWN = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18M8 7l4-4 4 4M8 17l4 4 4-4" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 /** Icon for a My List category; your own categories get the tag. */
 const CI = (d) => `<svg viewBox="0 0 24 24"><path d="${d}" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 const CAT_ICONS = [
@@ -1639,14 +1640,14 @@ views.lists = async () => {
           <button class="round-btn" id="mancats" aria-label="Categories">${CAT_ICON}</button></div>
         <p class="lead small">${l.items.length} item${l.items.length === 1 ? '' : 's'}${onSpecial ? ` · <span class="hot">${onSpecial} on special</span>` : ''}. Prices are the cheapest matching offer at the stores you pick. ${HEART_KEY}</p>
         ${storeToggles(stores, ssel)}
-        <div class="fold-row"><button type="button" class="fold-all" id="foldall"></button></div>
+        <div class="fold-row mfold"><span class="fold-n" id="foldn"></span><button type="button" class="fold-all" id="foldall"></button></div>
         <div id="listbody">${listBody(l, cats)}</div>
         <div id="pushbox" style="margin-top:14px"></div>`;
       bindStoreToggles(app, stores, ssel, (next) => { setListStores(l.id, next); draw(); });
       // Fold a category by tapping its heading; "Collapse all" / "Expand all" for every one shown.
       const fa = $('#foldall');
       const shownCats = [...app.querySelectorAll('.cat-sec')].map((x) => x.dataset.cat);
-      const syncAll = () => { const f = listFolded(); const allShut = shownCats.length && shownCats.every((c) => f.has(c)); fa.textContent = allShut ? 'Expand all' : 'Collapse all'; fa.hidden = shownCats.length < 2; return allShut; };
+      const syncAll = () => { const f = listFolded(); const allShut = shownCats.length && shownCats.every((c) => f.has(c)); fa.innerHTML = `${UPDOWN}${allShut ? 'Expand all' : 'Collapse all'}`; fa.hidden = shownCats.length < 2; $('#foldn').textContent = shownCats.length > 1 ? `${shownCats.length} categories` : ''; return allShut; };
       syncAll();
       app.querySelectorAll('.cat-h').forEach((h) => (h.onclick = () => {
         const c = h.closest('.cat-sec').dataset.cat; const f = listFolded();
