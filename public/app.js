@@ -1588,15 +1588,33 @@ function listBody(l, cats) {
   const stores = listStoresOf(l);
   const sel = (listStores()[l.id] || []).filter((r) => stores.includes(r));
   if (!l.items.length) return '<div class="card"><div class="empty" style="padding:14px">Your list is empty. Tap ♡ on any product to add it here.</div></div>';
-  const csel = state.listCatSel || [];
-  const groups = cats.filter((c) => !csel.length || csel.includes(c))
+  // My List shows every category; each section folds on its own (no category filter here).
+  const groups = cats
     .map((c) => [c, l.items.filter((i) => i.category === c).map((i) => itemRow(i, sel)).filter(Boolean)])
     .filter(([, rows]) => rows.length);
   if (!groups.length) return `<div class="card"><div class="empty" style="padding:14px">Nothing here at ${sel.map((r) => RET[r]).join(' or ')}.</div></div>`;
   const folded = listFolded();
   return groups.map(([c, rows]) => { const shut = folded.has(c); const sp = l.items.filter((i) => i.category === c && i.best.special).length;
-    return `<section class="cat-sec ${shut ? 'shut' : ''}" data-cat="${esc(c)}"><button type="button" class="cat-h" aria-expanded="${!shut}"><span class="chev" aria-hidden="true">›</span>${esc(c)}<span class="cnt">${rows.length}</span>${shut && sp ? `<span class="sp">${sp} on special</span>` : ''}</button><div class="card"><div class="list-rows">${rows.join('')}</div></div></section>`; }).join('');
+    // 5 Dec, option B: one white card per category — icon tile, name, then count + lime "on special" pill on the right.
+    return `<section class="cat-sec mcat ${shut ? 'shut' : ''}" data-cat="${esc(c)}"><div class="card"><button type="button" class="cat-h" aria-expanded="${!shut}"><span class="cic" aria-hidden="true">${catIcon(c)}</span><span class="cn">${esc(c)}</span><span class="crt"><span class="cc">${rows.length} item${rows.length === 1 ? '' : 's'}</span>${sp ? `<span class="csp">${sp} on special</span>` : ''}</span><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="list-rows">${rows.join('')}</div></div></section>`; }).join('');
 }
+/** Icon for a My List category; your own categories get the tag. */
+const CI = (d) => `<svg viewBox="0 0 24 24"><path d="${d}" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+const CAT_ICONS = [
+  [/fresh|fruit|veg/i, 'M12 7c-3-2-7 0-7 4.5S8 21 12 19c4 2 7-3 7-7.5S15 5 12 7zM12 7c0-2 1-3.5 3-4'],
+  [/food|drink|pantry|snack|liquor/i, 'M9 3h6M10 3v3.5L7.5 10v9.5a1.5 1.5 0 0 0 1.5 1.5h6a1.5 1.5 0 0 0 1.5-1.5V10L14 6.5V3M7.5 13h9'],
+  [/clean|household/i, 'M9 8h6l1 4v8.5a.5.5 0 0 1-.5.5h-7a.5.5 0 0 1-.5-.5V12zM10 8V5h3l3 1.5M13 5V3.5'],
+  [/health|beauty/i, 'M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8zM18 15l.8 2.2L21 18l-2.2.8L18 21l-.8-2.2L15 18l2.2-.8z'],
+  [/baby|kid/i, 'M4 9h11a5 5 0 0 1-5 5H8a4 4 0 0 1-4-4zM15 9V5.5a2.5 2.5 0 0 1 4 0M7 18a1.5 1.5 0 1 0 0 .1M14 18a1.5 1.5 0 1 0 0 .1'],
+  [/pet/i, 'M8 4.5a1.8 2.2 0 1 0 0 .1M16 4.5a1.8 2.2 0 1 0 0 .1M4.5 10a1.7 2 0 1 0 0 .1M19.5 10a1.7 2 0 1 0 0 .1M12 12c-3 0-5.5 4-5 6s3 2 5 1 4 1 5-1-2-6-5-6z'],
+  [/electronic/i, 'M5 6h14v9H5zM3 19h18'],
+  [/game|toy/i, 'M7 8h10a4 4 0 0 1 4 4.5l-.6 3.2a2.5 2.5 0 0 1-4.3 1.2L14.5 15h-5l-1.6 1.9a2.5 2.5 0 0 1-4.3-1.2L3 12.5A4 4 0 0 1 7 8zM8 10.5v3M6.5 12h3M15.5 11.5h.01M17.5 13h.01'],
+  [/home|hardware|tool/i, 'M14.5 6.5a4 4 0 0 0 5 5L20 12l-8 8a2.1 2.1 0 0 1-3-3l8-8zM14.5 6.5L17 4'],
+  [/cloth|shoe|fashion/i, 'M8 3l4 2 4-2 5 4-3 3-2-1v12H8V9l-2 1-3-3z'],
+  [/sport|outdoor/i, 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3.5 9.5c5 1 12 1 17 0M3.5 14.5c5-1 12-1 17 0'],
+  [/office|school/i, 'M5 4h11l3 3v13H5zM8 10h8M8 14h8M8 18h5'],
+];
+const catIcon = (c) => { const hit = CAT_ICONS.find(([re]) => re.test(c)); return hit ? CI(hit[1]) : CAT_ICON; };
 
 views.lists = async () => {
   const here = stillHere();
@@ -1613,8 +1631,6 @@ views.lists = async () => {
     const cats = [...categories.map((c) => c.name), ...new Set(l.items.map((i) => i.category).filter((c) => !categories.some((x) => x.name === c)))];
     const counts = new Map();
     for (const i of l.items) counts.set(i.category, (counts.get(i.category) || 0) + 1);
-    const shownCount = cats.filter((c) => counts.get(c)).length;
-    state.listCatSel = (state.listCatSel || []).filter((c) => counts.get(c));
     const stores = listStoresOf(l);
     const onSpecial = l.items.filter((i) => i.best.special).length;
     const draw = () => {
@@ -1622,12 +1638,10 @@ views.lists = async () => {
       app.innerHTML = `<div class="title-row"><h1>My List</h1><span class="spacer"></span>
           <button class="round-btn" id="mancats" aria-label="Categories">${CAT_ICON}</button></div>
         <p class="lead small">${l.items.length} item${l.items.length === 1 ? '' : 's'}${onSpecial ? ` · <span class="hot">${onSpecial} on special</span>` : ''}. Prices are the cheapest matching offer at the stores you pick. ${HEART_KEY}</p>
-        ${catToggles(cats, counts, state.listCatSel, l.items.length)}
         ${storeToggles(stores, ssel)}
         <div class="fold-row"><button type="button" class="fold-all" id="foldall"></button></div>
         <div id="listbody">${listBody(l, cats)}</div>
         <div id="pushbox" style="margin-top:14px"></div>`;
-      bindCatToggles(app, state.listCatSel, shownCount, (next) => { state.listCatSel = next; draw(); });
       bindStoreToggles(app, stores, ssel, (next) => { setListStores(l.id, next); draw(); });
       // Fold a category by tapping its heading; "Collapse all" / "Expand all" for every one shown.
       const fa = $('#foldall');

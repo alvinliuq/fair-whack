@@ -1764,3 +1764,19 @@ input, textarea, [contenteditable="true"] { -webkit-user-select: text; user-sele
 .pk-go:disabled { opacity: .45; }
 .pk-note { display: block; width: 100%; box-sizing: border-box; margin-top: 10px; height: 48px; border: 1.5px solid var(--lilac); border-radius: 999px; padding: 0 18px; font: inherit; font-size: 16px; background: #fff; }
 .pk-note:focus { outline: none; border-color: var(--grape); }
+/* 5 Dec — My List categories, option B: one white card per category; icon tile, name, count + lime "on special" pill right, chevron last. */
+.mcat, .mcat.shut, .mcat.shut + .mcat { margin-top: 8px; }
+.mcat:first-child { margin-top: 2px; }
+.mcat .card { padding: 0; overflow: hidden; }
+.mcat .cat-h { gap: 10px; margin: 0; padding: 11px 12px; font-size: 14.5px; font-weight: 700; user-select: none; -webkit-user-select: none; }
+.mcat .cic { flex: none; width: 36px; height: 36px; border-radius: 11px; background: var(--lilac-soft); color: var(--grape); display: flex; align-items: center; justify-content: center; }
+.mcat .cic svg { width: 20px; height: 20px; }
+.mcat .cn { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mcat .crt { flex: none; display: flex; flex-direction: column; align-items: flex-end; gap: 3px; line-height: 1.25; }
+.mcat .cc { font-size: 12px; font-weight: 600; color: var(--ink-3); }
+.mcat .csp { font-size: 11px; font-weight: 700; color: var(--ink); background: var(--lime); border-radius: 999px; padding: 2px 8px; white-space: nowrap; }
+.mcat .cat-h .chev { flex: none; width: 16px; height: 16px; font-size: 0; color: var(--grape); transform: rotate(90deg); transition: transform .15s; }
+.mcat.shut .cat-h .chev { transform: rotate(0deg); }
+.mcat .list-rows { padding: 0 14px; border-top: 1px solid var(--line); }
+.mcat.shut .card { display: block; }
+.mcat.shut .list-rows { display: none; }
