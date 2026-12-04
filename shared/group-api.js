@@ -25,6 +25,8 @@ const NAME_MAX = 40;
 const NOTICE_MAX = 200;
 const MAX_MEMBERS = 50;
 
+import { storePhoto, dropPhoto } from './avatar-api.js';
+
 export function registerGroupRoutes(d) {
   const { route, json, HttpError, body, nowIso, uid, ensureSocial, requestFriend, notify } = d;
   const pairOf = (x, y) => (x < y ? `${x}|${y}` : `${y}|${x}`);
@@ -341,10 +343,25 @@ export function registerGroupRoutes(d) {
       env.DB.prepare('DELETE FROM chat_group_members WHERE group_id = ?').bind(id),
       env.DB.prepare('DELETE FROM chat_group_invites WHERE group_id = ?').bind(id),
       env.DB.prepare('DELETE FROM chat_hidden WHERE message_id NOT IN (SELECT id FROM chat_messages)'),
+      env.DB.prepare('DELETE FROM user_avatars WHERE user_id = ?').bind(gpair(id)),
       env.DB.prepare('DELETE FROM chat_groups WHERE id = ?').bind(id),
     ]);
   }
   d.deleteGroup = deleteGroup;
+
+  /** Group photo (5 Dec): only the owner sets or removes it; everyone sees a note in the chat. */
+  route('PUT', '/api/groups/:id/avatar', async ({ env, user, params, request }) => {
+    const g = await groupOwner(env, params.id, user.id);
+    const v = await storePhoto(env, request, gpair(g.id), HttpError);
+    await addEvent(env, g.id, user.id, `${user.name} changed the group photo`);
+    return json({ ok: true, v });
+  });
+  route('DELETE', '/api/groups/:id/avatar', async ({ env, user, params }) => {
+    const g = await groupOwner(env, params.id, user.id);
+    await dropPhoto(env, gpair(g.id));
+    await addEvent(env, g.id, user.id, `${user.name} removed the group photo`);
+    return json({ ok: true });
+  });
   /** The last person is gone: delete the group, and any "removed" rows other people still have for it. */
   async function dissolveEmpty(env, id) {
     await env.DB.prepare('DELETE FROM chat_group_gone WHERE group_id = ?').bind(id).run();

@@ -321,3 +321,26 @@ test('profile photos: upload (checked and size-limited), versions in one batch, 
   assert.deepEqual((await b.call(`/api/avatars?ids=${encodeURIComponent(a.id)}`)).avatars, {});
   assert.equal((await b.raw(`/api/avatar/${encodeURIComponent(a.id)}/s`)).status, 404);
 });
+
+test('group photo: only the owner sets or removes it; everyone sees a note; served as g:<id>', async () => {
+  const { person, befriend } = setup();
+  const a = await person('Ann'), b = await person('Ben'), c = await person('Cat');
+  await befriend(a, b); await befriend(a, c);
+  const g = await a.call('/api/groups', { members: [b.id, c.id], name: 'Fam' });
+  const webp = (n) => { const x = new Uint8Array(n); x.set([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50]); return btoa(String.fromCharCode(...x)); };
+  const pic = { type: 'image/webp', big: webp(200), small: webp(90) };
+  assert.equal((await b.call(`/api/groups/${g.id}/avatar`, pic, 'PUT')).status, 403);
+  const r = await a.call(`/api/groups/${g.id}/avatar`, pic, 'PUT');
+  assert.ok(r.v);
+  const key = `g:${g.id}`;
+  assert.deepEqual((await b.call(`/api/avatars?ids=${encodeURIComponent(key)}`)).avatars, { [key]: r.v });
+  const img = await b.raw(`/api/avatar/${encodeURIComponent(key)}/s?v=${r.v}`);
+  assert.equal(img.status, 200);
+  assert.equal((await img.arrayBuffer()).byteLength, 90);
+  const conv = await b.call(`/api/conv/${encodeURIComponent(key)}?full=1`);
+  assert.equal(conv.conv.group.avatar, r.v);
+  assert.ok(conv.messages.some((m) => m.kind === 'event' && /changed the group photo/.test(m.text)));
+  assert.equal((await c.call(`/api/groups/${g.id}/avatar`, null, 'DELETE')).status, 403);
+  await a.call(`/api/groups/${g.id}/avatar`, null, 'DELETE');
+  assert.deepEqual((await b.call(`/api/avatars?ids=${encodeURIComponent(key)}`)).avatars, {});
+});

@@ -457,7 +457,7 @@ function bindPhoto() {
   const pick = () => { file.value = ''; file.click(); };
   document.getElementById('ph-pick').onclick = pick;
   document.getElementById('ph-av').onclick = pick;
-  file.onchange = () => { const f = file.files?.[0]; if (f) cropSheet(f).catch((e) => ctx.toast(e.message || 'That photo could not be opened')); };
+  file.onchange = () => { const f = file.files?.[0]; if (f) cropSheet(f, { url: '/api/me/avatar', done: (v) => { ctx.setMyAvatar(v); ctx.toast('Photo saved'); redrawPhoto(); } }).catch((e) => ctx.toast(e.message || 'That photo could not be opened')); };
   const del = document.getElementById('ph-del');
   if (del) del.onclick = async () => {
     del.disabled = true;
@@ -484,11 +484,13 @@ async function loadImage(f) {
 const blobOf = (cv, type, q) => new Promise((ok) => cv.toBlob((b) => ok(b), type, q));
 const b64Of = (blob) => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1]); r.onerror = no; r.readAsDataURL(blob); });
 /** Square crop: drag to move, pinch or slide to zoom; previews at the three sizes friends will see. */
-async function cropSheet(f) {
+/** Also used for group photos (convo.js, through app.js): url to PUT to, done(version) afterwards. */
+export const cropPhoto = (f, opts) => cropSheet(f, opts);
+async function cropSheet(f, { url, done, title } = {}) {
   const img = await loadImage(f);
   const W = img.width, H = img.height;
   if (!W || !H) throw new Error('That photo could not be opened');
-  const close = ctx.sheet(`<h3>Move and zoom</h3>
+  const close = ctx.sheet(`<h3>${title ? `${ctx.esc(title)} · ` : ''}Move and zoom</h3>
     <div class="crop" id="crop"><canvas id="crop-c" width="640" height="640"></canvas><div class="crop-mask" aria-hidden="true"></div></div>
     <p class="small muted crop-hint">Drag to move · pinch or slide to zoom</p>
     <input type="range" id="crop-z" min="1" max="4" step="0.01" value="1" aria-label="Zoom">
@@ -540,11 +542,9 @@ async function cropSheet(f) {
       };
       let big = await make(AV_BIG), small = await make(AV_SMALL);
       if (big.type !== small.type) small = await (async () => { const c = document.createElement('canvas'); c.width = c.height = AV_SMALL; drawTo(c, AV_SMALL); return blobOf(c, big.type, 0.8); })();
-      const r = await ctx.api('/api/me/avatar', { method: 'PUT', body: { type: big.type, big: await b64Of(big), small: await b64Of(small) } });
-      ctx.setMyAvatar(r.v);
+      const r = await ctx.api(url, { method: 'PUT', body: { type: big.type, big: await b64Of(big), small: await b64Of(small) } });
       close();
-      ctx.toast('Photo saved');
-      redrawPhoto();
+      done?.(r.v);
     } catch (err) { ctx.toast(err.message); btn.disabled = false; btn.textContent = 'Use photo'; }
   };
 }

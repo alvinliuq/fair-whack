@@ -1823,14 +1823,13 @@ input, textarea, [contenteditable="true"] { -webkit-user-select: text; user-sele
 .avatar { position: relative; overflow: hidden; }
 .avatar > .av-img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; border-radius: 50%; background: #EEEAF8; }
 .avatar.huge { width: 84px; height: 84px; font-size: 30px; }
-/* Groups: 👥 until a member has a photo, then the circle splits between the first two other members. */
-.avatar.faces > .half { display: none; }
-.avatar.faces.show > .em { display: none; }
-.avatar.faces.show > .half { display: grid; position: absolute; top: 0; bottom: 0; left: 0; width: 100%; height: 100%; border-radius: 0; font-size: 11px; background: #EEEAF8; color: var(--grape); }
-.avatar.faces.show.two > .half { width: 50%; }
-.avatar.faces.show.two > .half + .half { left: 50%; border-left: 1.5px solid #fff; }
-.avatar.faces .half > .av-img { border-radius: 0; }
-.avatar.faces .em { font-style: normal; }
+/* Groups: 👥 (centred) until the owner adds a group photo. */
+.avatar.grp > .em { font-style: normal; display: grid; place-items: center; width: 100%; height: 100%; line-height: 1; }
+.avatar.grp.has-photo > .em { visibility: hidden; }
+.info-head .g-photo { position: relative; display: block; margin: 0 auto 8px; padding: 0; border: 0; background: none; width: 84px; height: 84px; cursor: pointer; }
+.info-head .g-photo .avatar.huge { margin: 0; }
+.info-head .g-photo .ph-cam { position: absolute; right: -2px; bottom: -2px; width: 28px; height: 28px; border-radius: 50%; background: var(--grape); border: 3px solid #fff; display: grid; place-items: center; box-sizing: border-box; }
+.info-head .g-photo .ph-cam svg { width: 14px; height: 14px; fill: none; stroke: #fff; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
 /* Group chats: a small photo beside the first of someone's messages; their later ones line up with it. */
 .msg.them.gav { position: relative; padding-left: 32px; }
 .msg.them.gav > .avatar.mini { position: absolute; left: 0; top: 0; width: 26px; height: 26px; font-size: 10.5px; }

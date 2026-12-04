@@ -82,6 +82,7 @@ function paintAvatars() {
 new MutationObserver(() => { cancelAnimationFrame(avRaf); avRaf = requestAnimationFrame(paintAvatars); }).observe(document.body, { childList: true, subtree: true });
 /** After uploading or removing my photo: show the new one everywhere at once. */
 function setMyAvatar(v) { if (!state.me) return; state.me.avatar = v || null; avatarV.set(state.me.id, v || ''); paintAvatars(); }
+function setAvatar(key, v) { avatarV.set(key, v || ''); paintAvatars(); }
 const thumb = (p) => `<div class="thumb">${p.image ? `<img src="${esc(p.image)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'ph',textContent:'${initials(p.brand || p.name)}'}))">` : `<span class="ph">${initials(p.brand || p.name)}</span>`}</div>`;
 const qs = (o) => { const s = new URLSearchParams(); for (const [k, v] of Object.entries(o)) if (v !== '' && v != null && v !== false) s.set(k, v === true ? '1' : v); const t = s.toString(); return t ? `?${t}` : ''; };
 const isNew = (p) => state.meta?.newReady && p.firstSeen && state.meta.newSince && p.firstSeen > state.meta.newSince;
@@ -1953,7 +1954,7 @@ async function maybeAskPush() {
 const logout = async () => { await api('/api/logout', { method: 'POST' }); state.me = null; state.saved = new Map(); state.savedTwins = new Map(); fwGo('#/login'); };
 let profMod;
 async function prof() {
-  if (!profMod) { profMod = await import('/profile.js?v=19'); profMod.init({ api, esc, toast, app, state, logout, badges: bdg, badgeEvent, sheet, setMyAvatar, initials, setHomeStores: (stores) => saveHomePick({ ...homePick(), stores: stores.filter((r) => STORES.includes(r)) }) }); }
+  if (!profMod) { profMod = await import('/profile.js?v=20'); profMod.init({ api, esc, toast, app, state, logout, badges: bdg, badgeEvent, sheet, setMyAvatar, initials, setHomeStores: (stores) => saveHomePick({ ...homePick(), stores: stores.filter((r) => STORES.includes(r)) }) }); }
   return profMod;
 }
 views.more = async () => (await prof()).more();
@@ -1997,8 +1998,8 @@ let cvMod;
 async function cv() {
   if (!cvMod) {
     const s = await soc();
-    cvMod = await import('/convo.js?v=13');
-    cvMod.init({ api, esc, toast, app, state, sheet, badges: bdg, RET, money, thumb, ago, tile, heart, refreshHearts, bindSwipe, TRASH, soc: s });
+    cvMod = await import('/convo.js?v=14');
+    cvMod.init({ api, esc, toast, app, state, sheet, badges: bdg, RET, money, thumb, ago, tile, heart, refreshHearts, bindSwipe, TRASH, soc: s, cropPhoto: async (f, o) => (await prof()).cropPhoto(f, o), setAvatar });
   }
   return cvMod;
 }

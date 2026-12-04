@@ -64,7 +64,7 @@ function renderList(d) {
   const soc = ctx.soc;
   const q = ($('#chat-q')?.value || '').trim();
   const row = (c) => {
-    const avatar = c.kind === 'group' ? groupAv(c.group?.faces, c.gone ? 'gone' : '') : `<span class="avatar" data-av="${E(c.key)}">${E(soc.initials(c.title))}</span>`;
+    const avatar = c.kind === 'group' ? groupAv(c.group?.id, c.gone ? 'gone' : '') : `<span class="avatar" data-av="${E(c.key)}">${E(soc.initials(c.title))}</span>`;
     return `<div class="swipe" data-key="${E(c.key)}" data-kind="${c.kind}" data-gone="${c.gone || ''}" data-count="${c.group?.count ?? ''}" data-name="${E(c.title)}"><button type="button" class="swipe-del" tabindex="-1" aria-label="Delete chat with ${E(c.title)}">${ctx.TRASH}</button>
       <a class="r chat-row ${c.unread ? 'new' : ''} ${c.gone ? 'gone' : ''}" href="${hashOf(c.key)}" data-key="${E(c.key)}">${avatar}
         <span class="n"><span class="top"><b>${E(c.title)}</b>${c.pinned ? '<span class="pin" title="Pinned">📌</span>' : ''}${c.muted ? '<span class="mute" title="Muted">🔕</span>' : ''}${c.last ? `<span class="small muted">${ago(c.last.at)}</span>` : ''}</span>
@@ -235,7 +235,7 @@ export async function convoPage(key) {
   addEventListener('fw:navigate', () => document.body.classList.remove('on-chat'), { once: true });
 
   app.innerHTML = `<div class="chat-head">
-      <a class="who-head" href="#/chatinfo/${enc(key)}" aria-label="Chat info">${isGroup ? groupAv(facesOf(conv)) : `<span class="avatar" data-av="${E(key)}">${E(ctx.soc.initials(conv.title))}</span>`}
+      <a class="who-head" href="#/chatinfo/${enc(key)}" aria-label="Chat info">${isGroup ? groupAv(conv.group?.id) : `<span class="avatar" data-av="${E(key)}">${E(ctx.soc.initials(conv.title))}</span>`}
         <span class="t"><b id="c-title">${E(conv.title)}</b><span class="small muted" id="c-sub"></span></span></a>
       ${isGroup ? '' : '<button class="linkbtn chat-addp" aria-label="Add people to start a group chat"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="4"/><path d="M2 21c0-4 3-6.5 7-6.5s7 2.5 7 6.5"/><path d="M19 8v6M16 11h6"/></svg></button>'}
       <a class="linkbtn chat-menu" href="#/chatinfo/${enc(key)}" aria-label="Chat info and settings">•••</a></div>
@@ -747,7 +747,7 @@ async function forwardSheet(m, fromKey) {
   const { api, toast } = ctx;
   const d = listCache || await api('/api/conv').catch(() => ({ chats: [] }));
   const chats = d.chats.filter((c) => !c.gone);
-  ctx.sheet(`<h3>Forward to…</h3><form id="fw-f"><div class="card list-rows friends-pick">${chats.map((c) => `<label class="r friend">${c.kind === 'group' ? groupAv(c.group?.faces) : `<span class="avatar" data-av="${E(c.key)}">${E(ctx.soc.initials(c.title))}</span>`}<span class="n"><b>${E(c.title)}</b>${c.key === fromKey ? '<span class="small muted">This chat</span>' : ''}</span><input type="checkbox" name="to" value="${E(c.key)}"></label>`).join('')}</div>
+  ctx.sheet(`<h3>Forward to…</h3><form id="fw-f"><div class="card list-rows friends-pick">${chats.map((c) => `<label class="r friend">${c.kind === 'group' ? groupAv(c.group?.id) : `<span class="avatar" data-av="${E(c.key)}">${E(ctx.soc.initials(c.title))}</span>`}<span class="n"><b>${E(c.title)}</b>${c.key === fromKey ? '<span class="small muted">This chat</span>' : ''}</span><input type="checkbox" name="to" value="${E(c.key)}"></label>`).join('')}</div>
     <button class="btn" style="width:100%;margin-top:8px" disabled>Choose up to 5 chats</button></form>`);
   const f = $('#fw-f');
   const btn = f.querySelector('button');
@@ -809,7 +809,7 @@ export async function infoPage(key) {
   const reload = () => { convCache.delete(key); listCache = null; infoPage(key); };
   const muteLabel = conv.muted ? (conv.mutedUntil?.startsWith('9999') ? 'Muted · always' : `Muted until ${dayLabel(conv.mutedUntil)} ${hhmm(conv.mutedUntil)}`) : 'Notifications on';
   const row = (p) => `<div class="r friend" data-pid="${E(p.id)}"><span class="avatar" data-av="${E(p.id)}">${E(ctx.soc.initials(p.name))}</span><span class="n"><b>${E(p.name)}${p.owner ? ' <span class="owner-tag">Owner</span>' : ''}</b><span class="small muted">User ID: ${E(p.handle || '')}</span></span>${ctx.soc.groupMemberAction(p, g.id)}${g.isOwner && p.status !== 'self' ? `<button type="button" class="linkbtn small" data-manage="${E(p.id)}" aria-label="Manage ${E(p.name)}">•••</button>` : ''}</div>`;
-  app.innerHTML = `<div class="info-head">${isGroup ? groupAv(facesOf(conv), 'huge') : `<span class="avatar huge" data-av="${E(key)}">${E(ctx.soc.initials(conv.title))}</span>`}
+  app.innerHTML = `<div class="info-head">${isGroup ? (g.isOwner ? `<button type="button" class="g-photo" id="i-photo" aria-label="Group photo">${groupAv(g.id, 'huge')}<span class="ph-cam">${CAM}</span></button>` : groupAv(g.id, 'huge')) : `<span class="avatar huge" data-av="${E(key)}">${E(ctx.soc.initials(conv.title))}</span>`}
       <h1>${E(conv.title)}</h1><p class="small muted">${isGroup ? `Group · ${g.members.length} people` : `User ID: ${E(conv.friend.handle || '')}`}</p>
       <div class="info-actions">
         <a class="ia" href="${hashOf(key)}"><span>💬</span>Chat</a>
@@ -824,6 +824,7 @@ export async function infoPage(key) {
       <div class="card menu" style="margin-top:12px">
         ${g.notice || g.isOwner ? `<button data-act="notice"><span class="ic">📌</span><span>Group notice<span class="sub">${g.notice ? E(g.notice.text) : 'Pinned at the top for everyone'}</span></span></button>` : ''}
         ${g.isOwner ? '<button data-act="rename"><span class="ic">✏️</span><span>Rename group<span class="sub">Everyone in the group sees the new name</span></span></button>' : ''}
+        ${g.isOwner ? `<button data-act="photo"><span class="ic">🖼️</span><span>Group photo<span class="sub">${g.avatar ? 'Change or remove it' : 'Add a photo everyone sees'}</span></span></button>` : ''}
         ${g.isOwner ? `<label class="menu-toggle"><span class="ic">✅</span><span>I approve new members<span class="sub">People that members add join only after you say yes</span></span><input type="checkbox" id="i-approve-tg" ${g.approveInvites ? 'checked' : ''}></label>` : ''}
         <button data-act="clear"><span class="ic">🧹</span><span>Clear chat<span class="sub">Delete its messages for you. You stay in the group</span></span></button>
         <button data-act="leave"><span class="ic">🚪</span><span>Leave group<span class="sub">You stop getting its messages</span></span></button>
@@ -855,6 +856,22 @@ export async function infoPage(key) {
   const act = (a, f) => $(`[data-act=${a}]`)?.addEventListener('click', f);
   act('notice', () => (g.isOwner ? soc.noticeSheet(g, reload) : ctx.sheet(`<h3>📌 Group notice</h3><p>${E(g.notice.text)}</p>`)));
   act('rename', () => soc.renameSheet(g, reload));
+  // Group photo (owner): pick, crop and upload as for a profile photo.
+  const pickGroupPhoto = () => {
+    const f = Object.assign(document.createElement('input'), { type: 'file', accept: 'image/*' });
+    f.onchange = () => { const file = f.files?.[0]; if (file) ctx.cropPhoto(file, { url: `/api/groups/${enc(g.id)}/avatar`, title: 'Group photo', done: (v) => { ctx.setAvatar(`g:${g.id}`, v); ctx.toast('Group photo saved'); reload(); } }).catch((e) => ctx.toast(e.message)); };
+    f.click();
+  };
+  const groupPhoto = () => {
+    if (!g.avatar) { pickGroupPhoto(); return; }
+    const close = ctx.sheet(`<h3>Group photo</h3><div class="card menu"><button data-gp="pick"><span class="ic">🖼️</span><span>Choose a new photo</span></button><button data-gp="del" class="danger"><span class="ic">🗑️</span><span>Remove photo<span class="sub">The group goes back to 👥</span></span></button></div>`);
+    $('#sheet [data-gp=pick]').onclick = () => { close(); pickGroupPhoto(); };
+    $('#sheet [data-gp=del]').onclick = async () => {
+      try { await api(`/api/groups/${enc(g.id)}/avatar`, { method: 'DELETE' }); ctx.setAvatar(`g:${g.id}`, ''); close(); ctx.toast('Group photo removed'); reload(); } catch (e) { ctx.toast(e.message); }
+    };
+  };
+  act('photo', groupPhoto);
+  $('#i-photo')?.addEventListener('click', groupPhoto);
   act('recommend', () => soc.recommendSheet(conv.friend));
   act('report', () => soc.reportSheet(conv.friend));
   act('clear', () => deleteChat({ key, kind: conv.kind, gone: '', name: conv.title, count: isGroup ? g.members.length : '' }));
@@ -986,10 +1003,7 @@ function gifSheet(onPick) {
   tabs(); load();
 }
 
-// ---------- profile photos in group circles (5 Dec) ----------
-// A group shows 👥 until one of its first two other members has a photo; then the circle splits between them.
-const facesOf = (conv) => conv.group?.faces || [];
-function groupAv(faces, cls = '') {
-  const f = (faces || []).slice(0, 2);
-  return `<span class="avatar grp faces ${f.length > 1 ? 'two' : ''} ${cls}" aria-hidden="true"><i class="em">👥</i>${f.map((u) => `<span class="avatar half" data-av="${E(u.id)}">${E(ctx.soc.initials(u.name || ''))}</span>`).join('')}</span>`;
-}
+// ---------- group photos (5 Dec) ----------
+// A group shows 👥 until its owner adds a group photo ("g:<id>" in the photo store).
+const CAM = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>';
+const groupAv = (id, cls = '') => `<span class="avatar grp ${cls}" ${id ? `data-av="g:${E(id)}"` : ''} aria-hidden="true"><i class="em">👥</i></span>`;
