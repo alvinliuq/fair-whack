@@ -1070,29 +1070,26 @@ export async function pickFromList(friend, onSend) {
   const sh = $('#sheet');
   if (sh.hidden) return;
   if (!items.length) { sheet('<h3>Share from My List</h3><div class="empty" style="margin:0"><b>Your list is empty</b>Open any product and tap Share to send it to a friend.</div>'); return; }
-  const many = items.length > SHARE_MAX;
-  sheet(`<div class="pk-hd"><h3>Share from My List</h3><button type="button" class="linkbtn pk-all">${many ? `Select ${SHARE_MAX}` : 'Select all'}</button></div>
-    <input id="pk-note" maxlength="200" placeholder="Add a note (optional)" style="width:100%;margin:0">
-    <p class="small muted pk-hint">Tap to choose up to ${SHARE_MAX}. Your note is sent once, after the products.</p>
-    <div class="card list-rows pick-list pk-multi">${items.map((it) => `<button type="button" class="r pick" role="checkbox" aria-checked="false" data-pid="${esc(it.best.id)}">${thumb(it.best)}<span class="n"><b>${esc(it.product.name)}</b><span class="small"><span class="ret ${it.best.retailer}">${RET[it.best.retailer] || ''}</span> <b class="num">${money(it.best.effective)}</b></span></span><span class="pk-ck" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span></button>`).join('')}</div>
-    <div class="pk-dock"><div class="pk-chips"></div><button type="button" class="btn pk-go" disabled>Choose products to send</button></div>`);
-  const list = $('#sheet .pk-multi'), go = $('#sheet .pk-go'), hint = $('#sheet .pk-hint'), chips = $('#sheet .pk-chips'), allBtn = $('#sheet .pk-all');
+  // Each row: picture | name (one line) and store (second line) | price | tick — prices and ticks line up.
+  sheet(`<h3 class="pk-title">Share from My List</h3><p class="pk-lim">At most ${SHARE_MAX} products in 1 send</p>
+    <div class="card pk-multi">${items.map((it) => `<button type="button" class="pk-row" role="checkbox" aria-checked="false" data-pid="${esc(it.best.id)}">${thumb(it.best)}<span class="pk-tx"><b class="pk-nm">${esc(it.product.name)}</b><span class="pk-st"><span class="ret ${it.best.retailer}">${RET[it.best.retailer] || ''}</span></span></span><b class="pk-pr num">${money(it.best.effective)}</b><span class="pk-ck" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span></button>`).join('')}</div>
+    <div class="pk-dock"><div class="pk-chips"></div><button type="button" class="btn pk-go" disabled>Choose products to send</button>
+      <input id="pk-note" class="pk-note" maxlength="200" placeholder="Add a note (optional)" aria-label="Note, sent after the products"></div>`);
+  const list = $('#sheet .pk-multi'), go = $('#sheet .pk-go'), lim = $('#sheet .pk-lim'), chips = $('#sheet .pk-chips');
   const rows = [...list.querySelectorAll('[data-pid]')];
   const picked = []; // in the order tapped
   const nameOf = (id) => items.find((it) => it.best.id === id)?.product.name || '';
   const update = () => {
-    const full = picked.length >= SHARE_MAX;
+    const n = picked.length, full = n >= SHARE_MAX;
     for (const r of rows) {
       const on = picked.includes(r.dataset.pid);
       r.classList.toggle('on', on); r.setAttribute('aria-checked', on);
       r.classList.toggle('off', full && !on); r.setAttribute('aria-disabled', full && !on);
     }
-    const n = picked.length;
     go.disabled = !n;
     go.textContent = n ? `Send ${n} product${n > 1 ? 's' : ''}` : 'Choose products to send';
-    hint.textContent = full ? `That’s ${SHARE_MAX} — you can send up to ${SHARE_MAX} at a time.` : `Tap to choose up to ${SHARE_MAX}. Your note is sent once, after the products.`;
-    hint.classList.toggle('full', full);
-    allBtn.textContent = n && (n === Math.min(SHARE_MAX, items.length)) ? 'Clear' : many ? `Select ${SHARE_MAX}` : 'Select all';
+    lim.textContent = !n ? `At most ${SHARE_MAX} products in 1 send` : full ? `That’s ${SHARE_MAX} — the most in 1 send` : `You can choose ${SHARE_MAX - n} more`;
+    lim.classList.toggle('on', n > 0);
     chips.innerHTML = picked.slice(0, 3).map((id) => `<span class="pk-chip">${esc(nameOf(id))}</span>`).join('') + (n > 3 ? `<span class="pk-chip more">+${n - 3}</span>` : '');
   };
   list.addEventListener('click', (e) => {
@@ -1104,11 +1101,6 @@ export async function pickFromList(friend, onSend) {
     else picked.push(r.dataset.pid);
     update();
   });
-  allBtn.onclick = () => {
-    if (picked.length && picked.length === Math.min(SHARE_MAX, items.length)) picked.length = 0;
-    else for (const r of rows) if (picked.length < SHARE_MAX && !picked.includes(r.dataset.pid)) picked.push(r.dataset.pid);
-    update();
-  };
   go.onclick = async () => {
     if (!picked.length || go.disabled) return;
     go.disabled = true; go.textContent = 'Sending…';
