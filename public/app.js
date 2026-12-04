@@ -1931,7 +1931,7 @@ views.badges = async () => (await bdg()).wallPage();
 // Friends and sharing (Me button, top right on every page).
 let socMod;
 async function soc() {
-  if (!socMod) { socMod = await import('/social.js?v=25'); socMod.init({ api, esc, toast, app, state, logout, sheet, badges: bdg, RET, money, thumb, heart, ago, tile, markMe, refreshHearts, bindSwipe, TRASH, catIcon, SAVE, UPDOWN }); }
+  if (!socMod) { socMod = await import('/social.js?v=26'); socMod.init({ api, esc, toast, app, state, logout, sheet, badges: bdg, RET, money, thumb, heart, ago, tile, markMe, refreshHearts, bindSwipe, TRASH, catIcon, SAVE, UPDOWN }); }
   return socMod;
 }
 // FW2.2 "Your Brands, Your Deals" (public/brands.js): Home rail, campaign pages, brand alerts, Admin → Brand deals.

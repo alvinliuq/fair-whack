@@ -1103,7 +1103,7 @@ export async function pickFromList(friend, onSend) {
   const chev = '<svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   const body = groups.length > 1
     ? groups.map(([c, l]) => { const sp = l.filter((it) => it.best.special).length, shut = folded.has(c);
-      return `<section class="cat-sec mcat pk-sec ${shut ? 'shut' : ''}" data-cat="${esc(c)}"><div class="card"><button type="button" class="cat-h" aria-expanded="${!shut}"><span class="cic" aria-hidden="true">${ctx.catIcon ? ctx.catIcon(c) : ''}</span><span class="cn">${esc(c)}<span class="pk-on"></span></span><span class="cpc">${sp ? `<span class="csp">${sp} on special</span>` : ''}</span><span class="cc">${l.length} item${l.length === 1 ? '' : 's'}</span>${chev}</button><div class="pk-multi">${l.map(row).join('')}</div></div></section>`; }).join('')
+      return `<section class="cat-sec mcat pk-sec ${shut ? 'shut' : ''}" data-cat="${esc(c)}"><div class="card"><button type="button" class="cat-h" aria-expanded="${!shut}"><span class="cic" aria-hidden="true">${ctx.catIcon ? ctx.catIcon(c) : ''}</span><span class="cn">${esc(c)}</span><span class="cpc">${sp ? `<span class="csp">${sp} on special</span>` : ''}</span><span class="cc">${l.length} item${l.length === 1 ? '' : 's'}</span>${chev}</button><div class="pk-multi">${l.map(row).join('')}</div></div></section>`; }).join('')
     : `<div class="card pk-multi">${items.map(row).join('')}</div>`;
   sheet(`<div class="pk-head"><h3 class="pk-title">Share from My List</h3><div class="pk-bar mfold">${groups.length > 1 ? '<button type="button" class="fold-all pk-fold"></button>' : '<span></span>'}<p class="pk-lim">At most ${SHARE_MAX} products in 1 send</p></div></div>
     <div class="pk-scroll">${body}</div>
@@ -1145,12 +1145,6 @@ export async function pickFromList(friend, onSend) {
       const on = picked.includes(r.dataset.pid);
       r.classList.toggle('on', on); r.setAttribute('aria-checked', on);
       r.classList.toggle('off', full && !on); r.setAttribute('aria-disabled', full && !on);
-    }
-    // A folded category still shows how many of its products are chosen.
-    for (const sec of scroller.querySelectorAll('.pk-sec')) {
-      const k = [...sec.querySelectorAll('[data-pid]')].filter((r) => picked.includes(r.dataset.pid)).length;
-      sec.querySelector('.pk-on').textContent = k ? `${k} chosen` : '';
-      sec.classList.toggle('has-on', k > 0);
     }
     go.disabled = !n;
     go.textContent = n ? `Send ${n} product${n > 1 ? 's' : ''}` : 'Choose products to send';

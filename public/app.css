@@ -1732,7 +1732,7 @@ input, textarea, [contenteditable="true"] { -webkit-user-select: text; user-sele
 .bubble.gifm.pending .meta { opacity: .6; }
 /* Share from My List, several at once (5 Dec): tick up to 10, one Send button pinned at the bottom, the note under it.
    Rows: picture | name (1 line) + store (2nd line) | price | tick, in columns so prices and ticks line up. */
-.sheet .panel h3.pk-title { margin: 0 0 2px; }
+.sheet .panel h3.pk-title { margin: 2px 0 0; }
 .pk-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 0 0 8px; }
 .pk-bar .fold-all { margin: 0; padding: 4px 0; }
 .pk-lim { margin: 0 0 0 auto; text-align: right; font-size: 12.5px; font-weight: 600; color: var(--ink-3); }
@@ -1800,7 +1800,7 @@ input, textarea, [contenteditable="true"] { -webkit-user-select: text; user-sele
 .mcat .csp { font-size: 10.5px; }
 .mcat .cc { width: 52px; font-size: 11.5px; }
 /* Share from My List, V4 (5 Dec): category cards and the Collapse/Expand all pill as on My List; rows show specials. */
-.pk-bar.mfold { margin: 2px 0 10px; }
+.pk-bar.mfold { margin: 14px 0 12px; }
 .pk-bar.mfold .pk-lim { margin: 0 0 0 auto; }
 .pk-scroll > .mcat:first-child { margin-top: 0; }
 .pk-sec.mcat .pk-multi { border-top: 1px solid var(--line); }
