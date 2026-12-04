@@ -246,7 +246,7 @@ test('stickers and GIFs: GIPHY search through the server, send, list preview, qu
     assert.equal((await a.call('/api/me')).stickers, true);
     const t = await a.call('/api/giphy?type=stickers');
     assert.match(seen[0], /\/v1\/stickers\/trending\?.*api_key=k.*rating=pg/);
-    assert.deepEqual(t.items[0], { id: 'abc123', title: 'Happy Dance', url: 'https://media2.giphy.com/media/abc123/200w.webp', w: 200, h: 180 });
+    assert.deepEqual(t.items[0], { id: 'abc123', title: 'Happy Dance', url: 'https://media2.giphy.com/media/abc123/200w.webp', preview: 'https://media2.giphy.com/media/abc123/200w.webp', w: 200, h: 180 });
     assert.equal(t.more, false);
     await a.call('/api/giphy?type=gifs&q=Yay%20');
     assert.match(seen[1], /\/v1\/gifs\/search\?.*q=yay/);

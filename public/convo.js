@@ -334,6 +334,7 @@ export async function convoPage(key) {
       lastAt = r.now;
       const fresh = r.messages.filter((m) => !msgs.has(m.id));
       for (const m of r.messages) { msgs.set(m.id, m); changed = true; }
+      for (const m of r.messages) if (m.mine && m.kind === 'gif') for (const [id, t] of msgs) if (t.pending && t.gif?.id === m.gif?.id) msgs.delete(id);
       for (const m of r.updates || []) {
         if (!msgs.has(m.id)) continue;
         if (m.removed) msgs.delete(m.id); else msgs.set(m.id, { ...msgs.get(m.id), ...m });
@@ -388,7 +389,21 @@ export async function convoPage(key) {
     const r = await api(`/api/conv/${enc(key)}`, { method: 'POST', body: { ...payload, ...(quote && !payload.forwarded ? { quote_id: quote.id } : {}) } });
     msgs.set(r.message.id, r.message); quote = null; showCtx(); draw(); after();
   };
-  $('#stk')?.addEventListener('click', () => gifSheet((g) => send({ gif: g }).catch((err) => toast(err.message))));
+  // A sticker shows in the chat at once (from the picture already loaded in the panel) while it is sent.
+  const sendGif = async (g) => {
+    const tmp = `tmp-${Date.now()}`, q0 = quote;
+    msgs.set(tmp, { id: tmp, kind: 'gif', mine: true, pending: true, from: { id: '', name: 'You' }, gif: { ...g }, createdAt: new Date().toISOString(), reactions: {},
+      quote: q0 ? { id: q0.id, mine: q0.mine, from: q0.mine ? 'You' : q0.from.name, kind: q0.kind, text: quoteText(q0), ...(q0.gif ? { gif: q0.gif } : {}) } : null });
+    quote = null; showCtx(); draw();
+    try {
+      const r = await api(`/api/conv/${enc(key)}`, { method: 'POST', body: { gif: g, ...(q0 ? { quote_id: q0.id } : {}) } });
+      msgs.delete(tmp);
+      msgs.set(r.message.id, { ...r.message, gif: { ...r.message.gif, preview: g.preview } });
+      draw(); after();
+    } catch (err) { msgs.delete(tmp); draw(); toast(err.message); }
+  };
+  $('#stk')?.addEventListener('click', () => gifSheet(sendGif));
+  if (ctx.state.stickers) setTimeout(() => gifFetch('stickers', '', 0).catch(() => {}), 1200);
   $('#compose').onsubmit = async (e) => {
     e.preventDefault();
     const text = ta.value.trim();
@@ -484,7 +499,7 @@ export async function convoPage(key) {
 
   /** Long-press a message: WhatsApp-style — the message lifts over a blurred chat, emoji above, actions below. */
   const msgMenu = (m, el) => {
-    if (!m || m.kind === 'event' || m.kind === 'added') return;
+    if (!m || m.pending || m.kind === 'event' || m.kind === 'added') return;
     const canEdit = !m.deleted && m.mine && m.kind === 'text' && Date.now() - Date.parse(m.createdAt) < EDIT_MS;
     const copyable = !m.deleted && (m.text || (m.kind === 'product' && m.product?.name));
     const items = m.deleted ? [['hide', 'trash', 'Delete for me', true]] : [
@@ -678,8 +693,10 @@ function renderMsg(m, { isGroup, showName, ticks, conv }) {
   }
   if (m.kind === 'gif' && m.gif) {
     const g = m.gif, w = g.sticker ? 150 : 220, h = Math.round((w * g.h) / g.w);
-    const img = `<img class="gif-img" src="${E(g.url)}" width="${w}" height="${h}" alt="${E(g.title || (g.sticker ? 'Sticker' : 'GIF'))}" loading="lazy" draggable="false">`;
-    return `<div class="msg ${side}">${name}<div class="bubble gifm ${g.sticker ? 'stk' : ''} ${q ? 'hasq' : ''}" data-msg="${E(m.id)}">${fwd}${q}${img}${meta}</div>${chips}</div>`;
+    // When the small panel picture is known (just sent), it shows underneath until the full one has loaded.
+    const under = g.preview && g.preview !== g.url ? ` style="background:url('${E(g.preview)}') center/contain no-repeat" onload="this.style.background='none'"` : '';
+    const img = `<img class="gif-img" src="${E(g.url)}" width="${w}" height="${h}" alt="${E(g.title || (g.sticker ? 'Sticker' : 'GIF'))}" loading="lazy" draggable="false"${under}>`;
+    return `<div class="msg ${side}">${name}<div class="bubble gifm ${g.sticker ? 'stk' : ''} ${q ? 'hasq' : ''} ${m.pending ? 'pending' : ''}" data-msg="${E(m.id)}">${fwd}${q}${img}${meta}</div>${chips}</div>`;
   }
   return `<div class="msg ${side}">${name}<div class="bubble" data-msg="${E(m.id)}">${fwd}${q}<span class="txt">${mentionHtml(m.text, m, conv)}</span>${meta}</div>${chips}</div>`;
 }
@@ -906,6 +923,16 @@ const RECENT_KEY = 'fw-gif-recent';
 const recentGifs = () => { try { return JSON.parse(localStorage.getItem(RECENT_KEY) || '[]'); } catch { return []; } };
 const rememberGif = (g) => { try { localStorage.setItem(RECENT_KEY, JSON.stringify([g, ...recentGifs().filter((x) => x.id !== g.id)].slice(0, 24))); } catch { /* private mode */ } };
 let gifTab = 'stickers';
+// Panel answers kept for 5 minutes in memory: reopening the panel or switching tabs is instant. Trending stickers
+// are fetched quietly when a chat opens, so the panel is usually ready before it is tapped.
+const gifMem = new Map();
+async function gifFetch(type, q, offset) {
+  const k = `${type}|${q}|${offset}`, hit = gifMem.get(k);
+  if (hit && Date.now() - hit.at < 5 * 60e3) return hit.r;
+  const r = await ctx.api(`/api/giphy?type=${type}&q=${enc(q)}&offset=${offset}`);
+  gifMem.set(k, { r, at: Date.now() });
+  return r;
+}
 
 /** The sticker panel: Stickers / GIFs, search, recently sent; tap one to send it. */
 function gifSheet(onPick) {
@@ -918,13 +945,13 @@ function gifSheet(onPick) {
   panel.classList.add('gif-panel');
   const body = $('#gif-body'), q = $('.gif-q');
   let seq = 0, offset = 0, items = [], timer;
-  const cell = (g) => `<button type="button" class="gif-cell" data-id="${E(g.id)}" aria-label="${E(g.title || 'Send')}"><img src="${E(g.url)}" alt="" loading="lazy" style="aspect-ratio:${g.w}/${g.h}"></button>`;
+  const cell = (g) => `<button type="button" class="gif-cell" data-id="${E(g.id)}" aria-label="${E(g.title || 'Send')}"><img src="${E(g.preview || g.url)}" alt="" loading="lazy" decoding="async" style="aspect-ratio:${g.w}/${g.h}"></button>`;
   const grid = (list) => `<div class="gif-grid ${gifTab}">${list.map(cell).join('')}</div>`;
   const load = async (more) => {
     const my = ++seq;
     if (!more) { offset = 0; items = []; body.innerHTML = '<p class="muted small gif-msg">Loading…</p>'; }
     try {
-      const r = await ctx.api(`/api/giphy?type=${gifTab}&q=${enc(q.value.trim())}&offset=${offset}`);
+      const r = await gifFetch(gifTab, q.value.trim(), offset);
       if (my !== seq) return;
       items = [...items, ...r.items.map((g) => ({ ...g, sticker: gifTab === 'stickers' }))];
       offset += r.items.length;
@@ -944,6 +971,7 @@ function gifSheet(onPick) {
     if (!c) return;
     const g = [...items, ...recentGifs()].find((x) => x.id === c.dataset.id);
     if (!g) return;
+    new Image().src = g.url; // start loading the full-size picture while the message is sent
     rememberGif(g); close(); onPick(g);
   };
   tabs(); load();

@@ -3,7 +3,7 @@
 //
 // GET /api/giphy?type=stickers|gifs&q=&offset=  — trending when q is empty, otherwise search.
 // The beta key allows 100 calls an hour for the whole app, so answers are cached at the edge (search 1 hour,
-// trending 10 minutes): the same search by anyone costs one call. Content is limited to the "pg" rating.
+// trending 10 minutes): the same search by anyone costs one call. The panel shows 100px previews (fast to load). Content is limited to the "pg" rating.
 // Sending one is POST /api/conv/:key { gif: { id, url, w, h, sticker, title } } (shared/convo-api.js).
 const LIMIT = 24;
 const RATING = 'pg';
@@ -23,9 +23,12 @@ export function cleanGif(g) {
 /** A GIPHY result → what the app needs (200px-wide version, webp when there is one). */
 function pick(x) {
   const im = x.images?.fixed_width || {};
+  const sm = x.images?.fixed_width_small || {};
   const url = im.webp || im.url;
   if (!url) return null;
-  return { id: x.id, title: (x.title || '').replace(/\s+GIF.*$/i, '').replace(/\s+Sticker.*$/i, '').trim(), url: url.replace(/^http:/, 'https:'), w: Number(im.width) || 200, h: Number(im.height) || 200 };
+  // The panel shows the small (100px) version so it fills fast; the message itself uses the 200px one.
+  const preview = (sm.webp || sm.url || url).replace(/^http:/, 'https:');
+  return { id: x.id, title: (x.title || '').replace(/\s+GIF.*$/i, '').replace(/\s+Sticker.*$/i, '').trim(), url: url.replace(/^http:/, 'https:'), preview, w: Number(im.width) || 200, h: Number(im.height) || 200 };
 }
 
 export function registerGiphyRoutes({ route, json, HttpError }) {

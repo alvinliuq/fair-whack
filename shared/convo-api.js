@@ -306,7 +306,7 @@ export function registerConvoRoutes(d) {
   }
 
   /** Send: { text } | { product_id, text } | { contact_id, text }, optional quote_id (reply) and forwarded. */
-  route('POST', '/api/conv/:key', async ({ env, user, params, request }) => {
+  route('POST', '/api/conv/:key', async ({ env, user, params, request, waitUntil }) => {
     const me = await ensureSocial(env, user);
     const c = await open(env, me.id, params.key);
     if (c.gone) throw new HttpError(400, c.gone.reason === 'dissolved' ? 'This group was dissolved' : 'You were removed from this group');
@@ -345,15 +345,19 @@ export function registerConvoRoutes(d) {
     await env.DB.batch(stmts);
     const sent = gif ? (gif.s ? 'sent a sticker' : 'sent a GIF') : null;
     const what = product ? `shared ${product.name}${text ? ` “${text}”` : ''}` : contact ? `recommended a friend: ${contact.name}` : sent || text;
-    if (c.kind === 'dm') await d.pushChat(env, c.friend.id, c.pair, me.name, product ? `Shared ${product.name}${text ? `: “${text}”` : ''}` : contact ? `Recommended a friend: ${contact.name}` : gif ? (gif.s ? 'Sent a sticker' : 'Sent a GIF') : text, me.id);
+    // Notifications go out after the answer (the sender doesn't wait for them); in tests/dev they run inline.
+    const pushes = [];
+    if (c.kind === 'dm') pushes.push(() => d.pushChat(env, c.friend.id, c.pair, me.name, product ? `Shared ${product.name}${text ? `: “${text}”` : ''}` : contact ? `Recommended a friend: ${contact.name}` : gif ? (gif.s ? 'Sent a sticker' : 'Sent a GIF') : text, me.id));
     else {
       const title = c.group.name || 'Group chat';
       for (const u of c.members) {
         if (u.id === me.id) continue;
         const mentioned = mentions.includes(u.id);
-        await d.pushChat(env, u.id, c.pair, mentioned ? `${me.name} mentioned you in ${title}` : title, `${me.name}: ${what}`, me.id, `/#/group/${encodeURIComponent(c.group.id)}`, mentioned);
+        pushes.push(() => d.pushChat(env, u.id, c.pair, mentioned ? `${me.name} mentioned you in ${title}` : title, `${me.name}: ${what}`, me.id, `/#/group/${encodeURIComponent(c.group.id)}`, mentioned));
       }
     }
+    const sendAll = async () => { for (const f of pushes) await f().catch(() => {}); };
+    if (waitUntil) waitUntil(sendAll()); else await sendAll();
     const names = new Map([[me.id, me.name], ...c.members.map((u) => [u.id, u.name])]);
     const [msg] = await out(env, me.id, [{ id, pair: c.pair, from_user: me.id, to_user: to, kind, body: stored, product_id: product?.id || null, contact_id: contact?.id || null, quote_id: quote?.id || null, forwarded: b.forwarded ? 1 : 0, mentions: mentions.length ? JSON.stringify(mentions) : null, created_at: at }], names);
     return json({ ok: true, message: msg });
