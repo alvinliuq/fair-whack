@@ -55,6 +55,7 @@ jobs:
           DESIGN_CODE: ${{ secrets.DESIGN_CODE }}
           SERPAPI_KEY: ${{ secrets.SERPAPI_KEY }}
           ZYTE_API_KEY: ${{ secrets.ZYTE_API_KEY }}
+          GIPHY_API_KEY: ${{ secrets.GIPHY_API_KEY }}
         run: |
           eval "$(node scripts/vapid.js)"
           printf '%s' "$INVITE_CODE"      | npx wrangler pages secret put INVITE_CODE --project-name fair-whack
@@ -65,6 +66,8 @@ jobs:
           if [ -n "$SERPAPI_KEY" ]; then printf '%s' "$SERPAPI_KEY" | npx wrangler pages secret put SERPAPI_KEY --project-name fair-whack; fi
           # Live price check of My List items (falls back to Zyte when a shop doesn't answer Cloudflare directly).
           if [ -n "$ZYTE_API_KEY" ]; then printf '%s' "$ZYTE_API_KEY" | npx wrangler pages secret put ZYTE_API_KEY --project-name fair-whack; fi
+          # Chat stickers (GIPHY). Kept on the server only; without it the sticker panel just doesn't show.
+          if [ -n "$GIPHY_API_KEY" ]; then printf '%s' "$GIPHY_API_KEY" | npx wrangler pages secret put GIPHY_API_KEY --project-name fair-whack; fi
           # Optional design review code: set it to let designers in; delete the GitHub secret and redeploy to end it.
           if [ -n "$DESIGN_CODE" ]; then
             printf '%s' "$DESIGN_CODE" | npx wrangler pages secret put DESIGN_CODE --project-name fair-whack

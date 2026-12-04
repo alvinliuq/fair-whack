@@ -248,6 +248,7 @@ export async function convoPage(key) {
       <form class="chat-compose" id="compose">
         <button type="button" class="plus" id="pick" aria-label="Share a product or recommend a friend">＋</button>
         <textarea name="t" rows="1" maxlength="2000" placeholder="${isGroup ? 'Message the group' : `Message ${E(conv.title)}`}" aria-label="Message"></textarea>
+        ${ctx.state.stickers ? `<button type="button" class="stk" id="stk" aria-label="Stickers and GIFs">${ICON.sticker}</button>` : ''}
         <button class="send" aria-label="Send"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 20l18-8L3 4v6l12 2-12 2z"/></svg></button>
       </form></div>`;
   // The chat header and the date labels stay put under the app's top bar while scrolling.
@@ -378,7 +379,7 @@ export async function convoPage(key) {
   const showCtx = () => {
     const el = $('#cctx');
     if (editing) { el.hidden = false; el.innerHTML = `<span class="bar"></span><span class="q"><b>Editing message</b><span class="small muted">${E((editing.text || '').slice(0, 90))}</span></span><button type="button" class="x" aria-label="Cancel editing">✕</button>`; }
-    else if (quote) { el.hidden = false; el.innerHTML = `<span class="bar"></span>${quote.kind === 'product' && quote.best ? `<span class="qthumb">${ctx.thumb(quote.best)}</span>` : ''}<span class="q"><b>${E(quote.mine ? 'You' : quote.from.name)}</b><span class="small muted">${E(quoteText(quote))}</span></span><button type="button" class="x" aria-label="Cancel reply">✕</button>`; }
+    else if (quote) { el.hidden = false; el.innerHTML = `<span class="bar"></span>${quote.kind === 'product' && quote.best ? `<span class="qthumb">${ctx.thumb(quote.best)}</span>` : quote.kind === 'gif' && quote.gif ? `<span class="qthumb"><img src="${E(quote.gif.url)}" alt=""></span>` : ''}<span class="q"><b>${E(quote.mine ? 'You' : quote.from.name)}</b><span class="small muted">${E(quoteText(quote))}</span></span><button type="button" class="x" aria-label="Cancel reply">✕</button>`; }
     else { el.hidden = true; el.innerHTML = ''; }
     el.querySelector('.x')?.addEventListener('click', () => { if (editing) { editing = null; ta.value = ''; grow(); } quote = null; showCtx(); });
   };
@@ -387,6 +388,7 @@ export async function convoPage(key) {
     const r = await api(`/api/conv/${enc(key)}`, { method: 'POST', body: { ...payload, ...(quote && !payload.forwarded ? { quote_id: quote.id } : {}) } });
     msgs.set(r.message.id, r.message); quote = null; showCtx(); draw(); after();
   };
+  $('#stk')?.addEventListener('click', () => gifSheet((g) => send({ gif: g }).catch((err) => toast(err.message))));
   $('#compose').onsubmit = async (e) => {
     e.preventDefault();
     const text = ta.value.trim();
@@ -526,6 +528,7 @@ const svg = (d) => `<svg viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
 const ICON = {
   reply: svg('<path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 6 6v4"/>'),
   forward: svg('<path d="M15 14l5-5-5-5"/><path d="M20 9H10a6 6 0 0 0-6 6v4"/>'),
+  sticker: svg('<path d="M21 12a9 9 0 1 1-9-9h5l4 4z"/><path d="M8.5 14.5s1.2 1.5 3.5 1.5 3.5-1.5 3.5-1.5"/><circle cx="9" cy="10" r=".9"/><circle cx="15" cy="10" r=".9"/>'),
   copy: svg('<rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h2"/>'),
   edit: svg('<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/>'),
   info: svg('<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/>'),
@@ -616,7 +619,7 @@ function swipeReply(root, fn) {
   root.addEventListener('touchcancel', end, { passive: true });
 }
 
-const quoteText = (m) => (m.kind === 'product' ? `🛒 ${m.product?.name || 'A product'}` : m.kind === 'contact' ? '🤝 A friend’s card' : (m.text || '').slice(0, 120));
+const quoteText = (m) => (m.kind === 'product' ? `🛒 ${m.product?.name || 'A product'}` : m.kind === 'contact' ? '🤝 A friend’s card' : m.kind === 'gif' ? (m.gif?.sticker === false ? '🎞️ GIF' : '✨ Sticker') : (m.text || '').slice(0, 120));
 
 function mentionHtml(text, m, conv) {
   let h = E(text || '');
@@ -673,6 +676,11 @@ function renderMsg(m, { isGroup, showName, ticks, conv }) {
     const row = m.mine ? bub : `<div class="bwrap">${bub}<button type="button" class="fwd-quick" data-fwd="${E(m.id)}" aria-label="Forward this deal">${ICON.forward}</button></div>`;
     return `<div class="msg ${side}">${name}${row}${chips}${reacts}</div>`;
   }
+  if (m.kind === 'gif' && m.gif) {
+    const g = m.gif, w = g.sticker ? 150 : 220, h = Math.round((w * g.h) / g.w);
+    const img = `<img class="gif-img" src="${E(g.url)}" width="${w}" height="${h}" alt="${E(g.title || (g.sticker ? 'Sticker' : 'GIF'))}" loading="lazy" draggable="false">`;
+    return `<div class="msg ${side}">${name}<div class="bubble gifm ${g.sticker ? 'stk' : ''} ${q ? 'hasq' : ''}" data-msg="${E(m.id)}">${fwd}${q}${img}${meta}</div>${chips}</div>`;
+  }
   return `<div class="msg ${side}">${name}<div class="bubble" data-msg="${E(m.id)}">${fwd}${q}<span class="txt">${mentionHtml(m.text, m, conv)}</span>${meta}</div>${chips}</div>`;
 }
 
@@ -687,6 +695,7 @@ function quoteHtml(qt) {
         ${save ? `<span class="save-line num">Save ${money(save)}</span>` : ''}</span></span>
       ${qt.note ? `<span class="qnote">${E(qt.note)}</span>` : ''}</button>`;
   }
+  if (qt.gif) return `<button type="button" class="quote qgif ${qt.mine ? 'mine' : ''}" data-quote="${E(qt.id)}"><span class="qt"><b>${E(qt.from)}</b><span>${E(qt.text)}</span></span><img src="${E(qt.gif.url)}" alt=""></button>`;
   return `<button type="button" class="quote ${qt.mine ? 'mine' : ''}" data-quote="${E(qt.id)}"><b>${E(qt.from)}</b><span>${E(qt.text)}</span></button>`;
 }
 
@@ -725,7 +734,7 @@ async function forwardSheet(m, fromKey) {
     e.preventDefault();
     const to = [...f.querySelectorAll('input[name=to]:checked')].map((x) => x.value).slice(0, 5);
     btn.disabled = true;
-    const payload = m.kind === 'product' ? { product_id: m.product.id, text: m.text || '' } : m.kind === 'contact' ? { contact_id: m.contact.id, text: m.text || '' } : { text: m.text };
+    const payload = m.kind === 'product' ? { product_id: m.product.id, text: m.text || '' } : m.kind === 'contact' ? { contact_id: m.contact.id, text: m.text || '' } : m.kind === 'gif' ? { gif: m.gif } : { text: m.text };
     let ok = 0;
     for (const k of to) { try { await api(`/api/conv/${enc(k)}`, { method: 'POST', body: { ...payload, forwarded: true } }); ok++; convCache.delete(k); } catch (err) { toast(err.message); } }
     $('#sheet').hidden = true; listCache = null;
@@ -890,4 +899,52 @@ export async function privacyPage() {
   $('#pv-gc').onchange = async (e) => {
     try { await api('/api/privacy', { method: 'PUT', body: { groupConsent: e.target.checked } }); toast('Saved'); } catch (err) { toast(err.message); e.target.checked = !e.target.checked; }
   };
+}
+
+// ---------- stickers and GIFs (GIPHY, through /api/giphy) ----------
+const RECENT_KEY = 'fw-gif-recent';
+const recentGifs = () => { try { return JSON.parse(localStorage.getItem(RECENT_KEY) || '[]'); } catch { return []; } };
+const rememberGif = (g) => { try { localStorage.setItem(RECENT_KEY, JSON.stringify([g, ...recentGifs().filter((x) => x.id !== g.id)].slice(0, 24))); } catch { /* private mode */ } };
+let gifTab = 'stickers';
+
+/** The sticker panel: Stickers / GIFs, search, recently sent; tap one to send it. */
+function gifSheet(onPick) {
+  const close = ctx.sheet(`<div class="gif-top"><div class="gif-tabs" role="tablist">
+      <button type="button" role="tab" data-t="stickers">Stickers</button><button type="button" role="tab" data-t="gifs">GIFs</button></div>
+      <input type="search" class="gif-q" placeholder="Search GIPHY" enterkeyhint="search" autocomplete="off" aria-label="Search stickers and GIFs"></div>
+    <div id="gif-body"></div>
+    <div class="gif-attr">Powered by <b>GIPHY</b></div>`, null);
+  const panel = $('#sheet .panel');
+  panel.classList.add('gif-panel');
+  const body = $('#gif-body'), q = $('.gif-q');
+  let seq = 0, offset = 0, items = [], timer;
+  const cell = (g) => `<button type="button" class="gif-cell" data-id="${E(g.id)}" aria-label="${E(g.title || 'Send')}"><img src="${E(g.url)}" alt="" loading="lazy" style="aspect-ratio:${g.w}/${g.h}"></button>`;
+  const grid = (list) => `<div class="gif-grid ${gifTab}">${list.map(cell).join('')}</div>`;
+  const load = async (more) => {
+    const my = ++seq;
+    if (!more) { offset = 0; items = []; body.innerHTML = '<p class="muted small gif-msg">Loading…</p>'; }
+    try {
+      const r = await ctx.api(`/api/giphy?type=${gifTab}&q=${enc(q.value.trim())}&offset=${offset}`);
+      if (my !== seq) return;
+      items = [...items, ...r.items.map((g) => ({ ...g, sticker: gifTab === 'stickers' }))];
+      offset += r.items.length;
+      const rec = !q.value.trim() ? recentGifs().filter((g) => !!g.sticker === (gifTab === 'stickers')) : [];
+      body.innerHTML = (rec.length ? `<h4 class="pick-h">Recently sent</h4>${grid(rec)}<h4 class="pick-h">Trending</h4>` : '')
+        + (items.length ? grid(items) : `<p class="muted small gif-msg">Nothing found for “${E(q.value.trim())}”</p>`)
+        + (r.more ? '<button type="button" class="linkbtn gif-more">More</button>' : '');
+    } catch (err) { if (my === seq) body.innerHTML = `<p class="muted small gif-msg">${E(err.message)}</p>`; }
+  };
+  const tabs = () => panel.querySelectorAll('[data-t]').forEach((b) => { b.classList.toggle('on', b.dataset.t === gifTab); b.setAttribute('aria-selected', b.dataset.t === gifTab); });
+  panel.querySelector('.gif-tabs').onclick = (e) => { const b = e.target.closest('[data-t]'); if (!b || b.dataset.t === gifTab) return; gifTab = b.dataset.t; tabs(); load(); };
+  q.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(() => load(), 450); });
+  q.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); clearTimeout(timer); q.blur(); load(); } });
+  body.onclick = (e) => {
+    if (e.target.closest('.gif-more')) { e.target.closest('.gif-more').remove(); load(true); return; }
+    const c = e.target.closest('.gif-cell');
+    if (!c) return;
+    const g = [...items, ...recentGifs()].find((x) => x.id === c.dataset.id);
+    if (!g) return;
+    rememberGif(g); close(); onPick(g);
+  };
+  tabs(); load();
 }

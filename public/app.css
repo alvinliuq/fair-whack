@@ -1687,3 +1687,36 @@ input, textarea, [contenteditable="true"] { -webkit-user-select: text; user-sele
 @media (prefers-reduced-motion: reduce) { .bd-card, .bd-hero, .bd-confetti i { animation: none; } .bd-confetti { display: none; } }
 .bd-set .seg button { white-space: nowrap; padding: 6px 10px; }
 .bd-set > b { white-space: nowrap; }
+/* Stickers and GIFs (4 Dec, GIPHY). A sticker has no bubble; a GIF sits in a thin bubble; the time sits on the picture. */
+.chat-compose .stk { flex: none; width: 40px; height: 40px; border: 0; background: none; color: var(--grape); display: grid; place-items: center; cursor: pointer; padding: 0; }
+.chat-compose .stk svg { width: 27px; height: 27px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.bubble.gifm { padding: 4px; white-space: normal; line-height: 1.38; }
+.bubble.gifm .gif-img { display: block; max-width: 100%; height: auto; border-radius: 14px; background: var(--mist); -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.bubble.gifm .meta { position: absolute; right: 9px; bottom: 9px; float: none; margin: 0; padding: 3px 6px; border-radius: 9px; background: rgba(27, 21, 48, .5); color: #fff !important; }
+.bubble.gifm .fwd, .bubble.gifm .quote { margin: 2px 4px 6px; }
+.bubble.gifm .quote { width: auto; }
+.bubble.gifm.stk, .msg.me .bubble.gifm.stk { background: none; box-shadow: none; border: 0; padding: 0; }
+.bubble.gifm.stk .gif-img { background: none; border-radius: 0; }
+.bubble.gifm.stk .meta { right: 2px; bottom: 2px; }
+.bubble.gifm.stk .fwd { color: var(--ink-3); }
+.msg.me .bubble.gifm.stk .quote, .bubble.gifm.stk .quote { background: var(--mist); border-left-color: var(--grape); color: var(--ink); }
+.msg.me .bubble.gifm.stk .quote b { color: var(--grape-d); }
+.bubble .quote.qgif { flex-direction: row; align-items: center; justify-content: space-between; gap: 8px; }
+.bubble .quote.qgif .qt { display: flex; flex-direction: column; min-width: 0; -webkit-line-clamp: unset; opacity: 1; }
+.bubble .quote.qgif img { width: 36px; height: 36px; object-fit: contain; border-radius: 6px; flex: none; }
+.compose-ctx .qthumb img { width: 38px; height: 38px; object-fit: contain; border-radius: 6px; display: block; }
+.sheet .panel.gif-panel { padding-top: 10px; min-height: 62dvh; }
+.gif-top { position: sticky; top: -10px; z-index: 1; background: var(--paper); padding: 4px 0 10px; }
+.gif-tabs { display: flex; gap: 6px; margin-bottom: 8px; }
+.gif-tabs button { flex: 1; border: 0; border-radius: 999px; padding: 8px; font: inherit; font-weight: 700; background: var(--mist); color: var(--ink-3); cursor: pointer; }
+.gif-tabs button.on { background: var(--grape); color: #fff; }
+.gif-q { width: 100%; box-sizing: border-box; border: 1.5px solid var(--lilac); border-radius: 12px; padding: 9px 12px; font: inherit; font-size: 16px; background: #fff; }
+.gif-q:focus { outline: none; border-color: var(--grape); }
+.gif-grid { columns: 3; column-gap: 6px; }
+.gif-grid.gifs { columns: 2; }
+.gif-cell { display: block; width: 100%; margin: 0 0 6px; border: 0; padding: 0; background: var(--mist); border-radius: 10px; overflow: hidden; cursor: pointer; break-inside: avoid; }
+.gif-grid.stickers .gif-cell { background: none; }
+.gif-cell img { display: block; width: 100%; height: auto; }
+.gif-more { display: block; margin: 6px auto 0; }
+.gif-msg { text-align: center; padding: 28px 0; }
+.gif-attr { text-align: center; font-size: 12px; color: var(--ink-3); margin-top: 10px; }

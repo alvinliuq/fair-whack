@@ -21,11 +21,16 @@ const TYPING_MS = 7000;
 const PIN_MAX = 3;
 const FOREVER = '9999-12-31T00:00:00.000Z';
 
+import { cleanGif } from './giphy-api.js';
+
 export function registerConvoRoutes(d) {
   const { route, json, HttpError, body, nowIso, uid, ensureSocial } = d;
   const pairOf = (x, y) => (x < y ? `${x}|${y}` : `${y}|${x}`);
   const isGroupKey = (k) => /^g:/.test(k);
   const qs = (n) => Array.from({ length: n }, () => '?').join(',');
+  // A sticker/GIF message keeps GIPHY's image in body as JSON ({ id, url, w, h, s: sticker?, t: title }).
+  const gifOf = (b) => { try { const g = JSON.parse(b || ''); return g?.url ? { id: g.id, url: g.url, w: g.w, h: g.h, sticker: !!g.s, title: g.t || '' } : null; } catch { return null; } };
+  const gifLabel = (b) => (gifOf(b)?.sticker === false ? '🎞️ GIF' : '✨ Sticker');
   const all = async (env, sql, ...args) => (await env.DB.prepare(sql).bind(...args).all()).results;
   const one = (env, sql, ...args) => env.DB.prepare(sql).bind(...args).first();
 
@@ -100,12 +105,14 @@ export function registerConvoRoutes(d) {
       const qt = r.quote_id ? q.get(r.quote_id) : null;
       return {
         id: r.id, kind: r.kind, mine: r.from_user === me, from: { id: r.from_user, name: names.get(r.from_user) || 'Someone' },
-        text: r.deleted_at ? null : r.body, deleted: !!r.deleted_at, createdAt: r.created_at, editedAt: r.edited_at || null,
+        text: r.deleted_at || r.kind === 'gif' ? null : r.body, deleted: !!r.deleted_at, createdAt: r.created_at, editedAt: r.edited_at || null,
         forwarded: !!r.forwarded, replyTo: r.reply_to || null, removed: !!r.removed_by,
         mentions: r.mentions ? JSON.parse(r.mentions) : [],
         quote: qt ? { id: qt.id, mine: qt.from_user === me, from: qt.from_user === me ? 'You' : qt.fname || 'Someone', kind: qt.kind,
-          text: qt.removed_by ? 'This deal was removed by the group owner' : qt.deleted_at ? 'Message deleted' : qt.kind === 'product' ? `🛒 ${qt.pname || 'A product'}` : qt.kind === 'contact' ? '🤝 A friend’s card' : (qt.body || '').slice(0, 140),
+          text: qt.removed_by ? 'This deal was removed by the group owner' : qt.deleted_at ? 'Message deleted' : qt.kind === 'product' ? `🛒 ${qt.pname || 'A product'}` : qt.kind === 'contact' ? '🤝 A friend’s card' : qt.kind === 'gif' ? gifLabel(qt.body) : (qt.body || '').slice(0, 140),
+          ...(qt.kind === 'gif' && !qt.deleted_at && !qt.removed_by && gifOf(qt.body) ? { gif: gifOf(qt.body) } : {}),
           ...(qt.kind === 'product' && !qt.deleted_at && !qt.removed_by && prods.has(qt.product_id) ? { card: prods.get(qt.product_id), note: (qt.body || '').slice(0, 140) || null } : {}) } : null,
+        ...(r.kind === 'gif' && !r.deleted_at ? { gif: gifOf(r.body) } : {}),
         ...(r.contact_id && !r.deleted_at && people.has(r.contact_id) ? { contact: people.get(r.contact_id) } : {}),
         ...(r.product_id && !r.deleted_at ? prods.get(r.product_id) || {} : {}),
         reactions: { mine: rs.find((x) => x.user_id === me)?.emoji || null, counts, by: rs.map((x) => ({ name: x.user_id === me ? 'You' : names.get(x.user_id) || 'Someone', emoji: x.emoji })) },
@@ -165,6 +172,7 @@ export function registerConvoRoutes(d) {
       if (m.kind === 'event') return m.body;
       if (m.kind === 'product') return `${mine ? who + ' shared' : m.from_user === me ? 'You shared' : 'Shared'}: ${m.pname || 'a product'}`;
       if (m.kind === 'contact') return `${m.from_user === me ? 'You recommended' : 'Recommended'}: ${m.cname || 'a friend'}`;
+      if (m.kind === 'gif') return (mine || m.from_user === me ? `${who}: ` : '') + gifLabel(m.body);
       if (m.kind === 'added') return m.from_user === me ? `You added ${m.pname || 'a find'} to your list` : `${who} added ${m.pname || 'a find'} to their list`;
       return (mine || m.from_user === me ? `${who}: ` : '') + (m.body || '');
     };
@@ -314,16 +322,19 @@ export function registerConvoRoutes(d) {
       if (!contact) throw new HttpError(400, 'You can only recommend your friends');
       if (c.kind === 'dm' && contact.id === c.friend.id) throw new HttpError(400, 'Choose someone else to recommend');
     }
+    const gif = b.gif ? cleanGif(b.gif) : null;
+    if (b.gif && !gif) throw new HttpError(400, 'That sticker can’t be sent');
     if (b.quote_id) quote = await one(env, 'SELECT id FROM chat_messages WHERE id = ? AND pair = ?', String(b.quote_id), c.pair);
-    if (!text && !product && !contact) throw new HttpError(400, 'Write a message');
+    if (!text && !product && !contact && !gif) throw new HttpError(400, 'Write a message');
     await d.rateCheck(env, me.id);
     const id = uid(), at = nowIso();
-    const kind = product ? 'product' : contact ? 'contact' : 'text';
+    const kind = product ? 'product' : contact ? 'contact' : gif ? 'gif' : 'text';
+    const stored = gif ? JSON.stringify(gif) : text;
     const to = c.kind === 'dm' ? c.friend.id : c.pair;
     const mentions = c.kind === 'group' && kind === 'text' ? mentionsIn(text, c.members, me.id) : [];
     const stmts = [
       env.DB.prepare(`INSERT INTO chat_messages (id, pair, from_user, to_user, kind, body, product_id, contact_id, quote_id, forwarded, mentions, created_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(id, c.pair, me.id, to, kind, text, product?.id || null, contact?.id || null, quote?.id || null, b.forwarded ? 1 : 0, mentions.length ? JSON.stringify(mentions) : null, at),
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(id, c.pair, me.id, to, kind, stored, product?.id || null, contact?.id || null, quote?.id || null, b.forwarded ? 1 : 0, mentions.length ? JSON.stringify(mentions) : null, at),
       env.DB.prepare(`INSERT INTO chat_reads (user_id, pair, read_at, typing_at) VALUES (?, ?, ?, NULL) ON CONFLICT(user_id, pair) DO UPDATE SET read_at = excluded.read_at, typing_at = NULL`).bind(me.id, c.pair, at),
     ];
     if (c.kind === 'group') stmts.push(env.DB.prepare('UPDATE chat_groups SET updated_at = ? WHERE id = ?').bind(at, c.group.id));
@@ -332,8 +343,9 @@ export function registerConvoRoutes(d) {
       stmts.push(env.DB.prepare('INSERT INTO shares (id, from_user, to_user, product_id, note, created_at) VALUES (?, ?, ?, ?, ?, ?)').bind(uid(), me.id, c.friend.id, product.id, text, at));
     }
     await env.DB.batch(stmts);
-    const what = product ? `shared ${product.name}${text ? ` “${text}”` : ''}` : contact ? `recommended a friend: ${contact.name}` : text;
-    if (c.kind === 'dm') await d.pushChat(env, c.friend.id, c.pair, me.name, product ? `Shared ${product.name}${text ? `: “${text}”` : ''}` : contact ? `Recommended a friend: ${contact.name}` : text, me.id);
+    const sent = gif ? (gif.s ? 'sent a sticker' : 'sent a GIF') : null;
+    const what = product ? `shared ${product.name}${text ? ` “${text}”` : ''}` : contact ? `recommended a friend: ${contact.name}` : sent || text;
+    if (c.kind === 'dm') await d.pushChat(env, c.friend.id, c.pair, me.name, product ? `Shared ${product.name}${text ? `: “${text}”` : ''}` : contact ? `Recommended a friend: ${contact.name}` : gif ? (gif.s ? 'Sent a sticker' : 'Sent a GIF') : text, me.id);
     else {
       const title = c.group.name || 'Group chat';
       for (const u of c.members) {
@@ -343,7 +355,7 @@ export function registerConvoRoutes(d) {
       }
     }
     const names = new Map([[me.id, me.name], ...c.members.map((u) => [u.id, u.name])]);
-    const [msg] = await out(env, me.id, [{ id, pair: c.pair, from_user: me.id, to_user: to, kind, body: text, product_id: product?.id || null, contact_id: contact?.id || null, quote_id: quote?.id || null, forwarded: b.forwarded ? 1 : 0, mentions: mentions.length ? JSON.stringify(mentions) : null, created_at: at }], names);
+    const [msg] = await out(env, me.id, [{ id, pair: c.pair, from_user: me.id, to_user: to, kind, body: stored, product_id: product?.id || null, contact_id: contact?.id || null, quote_id: quote?.id || null, forwarded: b.forwarded ? 1 : 0, mentions: mentions.length ? JSON.stringify(mentions) : null, created_at: at }], names);
     return json({ ok: true, message: msg });
   });
 

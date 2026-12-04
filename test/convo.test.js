@@ -227,3 +227,44 @@ test('app icon number: unread chat messages + friend requests', async () => {
   await b.call(`/api/conv/${k(a.id)}?read=1`);
   assert.equal((await b.call('/api/badge')).badge, 1);
 });
+
+test('stickers and GIFs: GIPHY search through the server, send, list preview, quote, forward', async () => {
+  const { person, befriend, env } = setup();
+  const a = await person('Ann'), b = await person('Ben');
+  await befriend(a, b);
+  // No key: the app hides the button and the route says so.
+  assert.equal((await a.call('/api/me')).stickers, false);
+  assert.equal((await a.call('/api/giphy?type=stickers')).status, 404);
+  env.GIPHY_API_KEY = 'k';
+  const seen = [];
+  const real = globalThis.fetch;
+  globalThis.fetch = async (u) => {
+    seen.push(String(u));
+    return new Response(JSON.stringify({ data: [{ id: 'abc123', title: 'Happy Dance Sticker by Someone', images: { fixed_width: { url: 'https://media2.giphy.com/media/abc123/200w.gif', webp: 'https://media2.giphy.com/media/abc123/200w.webp', width: '200', height: '180' } } }], pagination: { total_count: 1 } }), { headers: { 'Content-Type': 'application/json' } });
+  };
+  try {
+    assert.equal((await a.call('/api/me')).stickers, true);
+    const t = await a.call('/api/giphy?type=stickers');
+    assert.match(seen[0], /\/v1\/stickers\/trending\?.*api_key=k.*rating=pg/);
+    assert.deepEqual(t.items[0], { id: 'abc123', title: 'Happy Dance', url: 'https://media2.giphy.com/media/abc123/200w.webp', w: 200, h: 180 });
+    assert.equal(t.more, false);
+    await a.call('/api/giphy?type=gifs&q=Yay%20');
+    assert.match(seen[1], /\/v1\/gifs\/search\?.*q=yay/);
+  } finally { globalThis.fetch = real; }
+  // Only GIPHY images can be sent.
+  assert.equal((await a.call(`/api/conv/${k(b.id)}`, { gif: { id: 'x1', url: 'https://evil.example/x.gif', w: 100, h: 100 } })).status, 400);
+  const s = await a.call(`/api/conv/${k(b.id)}`, { gif: { id: 'abc123', url: 'https://media2.giphy.com/media/abc123/200w.webp', w: 200, h: 180, sticker: true, title: 'Happy Dance' } });
+  assert.equal(s.message.kind, 'gif');
+  assert.equal(s.message.text, null);
+  assert.deepEqual(s.message.gif, { id: 'abc123', url: 'https://media2.giphy.com/media/abc123/200w.webp', w: 200, h: 180, sticker: true, title: 'Happy Dance' });
+  const list = await b.call('/api/conv');
+  assert.equal(list.chats.find((c) => c.key === a.id).last.text, '✨ Sticker');
+  const r = await b.call(`/api/conv/${k(a.id)}`, { text: 'lol', quote_id: s.message.id });
+  assert.equal(r.message.quote.text, '✨ Sticker');
+  assert.equal(r.message.quote.gif.id, 'abc123');
+  const g = await b.call(`/api/conv/${k(a.id)}`, { gif: { ...s.message.gif, sticker: false }, forwarded: true });
+  assert.equal(g.message.forwarded, true);
+  assert.equal(g.message.gif.sticker, false);
+  // Edits are for text only.
+  assert.equal((await a.call(`/api/chat-messages/${s.message.id}`, { text: 'x' }, 'PUT')).status, 400);
+});

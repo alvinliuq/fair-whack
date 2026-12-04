@@ -1943,7 +1943,7 @@ let cvMod;
 async function cv() {
   if (!cvMod) {
     const s = await soc();
-    cvMod = await import('/convo.js?v=7');
+    cvMod = await import('/convo.js?v=8');
     cvMod.init({ api, esc, toast, app, state, sheet, badges: bdg, RET, money, thumb, ago, tile, heart, refreshHearts, bindSwipe, TRASH, soc: s });
   }
   return cvMod;
@@ -2384,7 +2384,7 @@ async function route() {
   if (!state.me && parts[0] !== 'login') {
     try {
       const r = await api('/api/me');
-      state.me = r.user; state.profile = r.profile; state.needsProfile = r.needsProfile; state.vapid = r.vapidPublicKey;
+      state.me = r.user; state.profile = r.profile; state.needsProfile = r.needsProfile; state.vapid = r.vapidPublicKey; state.stickers = !!r.stickers;
       [state.meta] = await Promise.all([api('/api/meta').catch(() => null), loadSaved().catch(() => {})]);
       applyStores(state.meta);
       if (!r.needsProfile) setTimeout(() => verifyList(), 1500); // opening the app: confirm My List prices

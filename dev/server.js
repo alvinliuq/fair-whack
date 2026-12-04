@@ -16,6 +16,7 @@ const env = {
   DESIGN_CODE: process.env.DESIGN_CODE || 'design',
   SESSION_SECRET: process.env.SESSION_SECRET || 'dev-secret',
   VAPID_PUBLIC_KEY: process.env.VAPID_PUBLIC_KEY || '',
+  GIPHY_API_KEY: process.env.GIPHY_API_KEY || '',
 };
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.svg': 'image/svg+xml', '.txt': 'text/plain', '.ico': 'image/x-icon' };
 

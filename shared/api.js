@@ -19,6 +19,7 @@ import { registerShareRoutes } from './share-api.js';
 import { registerChatRoutes } from './chat-api.js';
 import { registerGroupRoutes } from './group-api.js';
 import { registerConvoRoutes } from './convo-api.js';
+import { registerGiphyRoutes } from './giphy-api.js';
 import { registerBadgeRoutes, badgeCleanup } from './badges.js';
 import * as servo from './servo.js';
 import { VERIFY_TTL_MS, checkProduct, applyLive, plausible } from './live-price.js';
@@ -245,6 +246,7 @@ route('GET', '/api/me', async ({ user, env }) => json({
   profile: profileOf(user),
   needsProfile: !user.profile_done_at,
   vapidPublicKey: env.VAPID_PUBLIC_KEY || null,
+  stickers: !!env.GIPHY_API_KEY,
 }));
 
 route('GET', '/api/profile/options', async () => json({ ageRanges: AGE_RANGES, genders: GENDERS, household: HOUSEHOLD, categories: SHOP_CATEGORIES }));
@@ -2341,6 +2343,7 @@ registerChatRoutes(chat);
 // Group chats (3 Dec): shared/group-api.js, on top of the chat helpers.
 registerGroupRoutes(chat);
 registerConvoRoutes(chat);
+registerGiphyRoutes(chat);
 /** A removed or merged-away tester's chats go (friendships end either way). */
 function chatCleanup(db, id) {
   return [
