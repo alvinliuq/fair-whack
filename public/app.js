@@ -136,7 +136,7 @@ function whereToBuy(p, offers) {
     return `<div class="wtb-row ${cur ? 'cur' : ''}">
       ${cur ? `<div class="wtb-l">${info}</div>` : `<a class="wtb-l" href="#/p/${encodeURIComponent(o.id)}" aria-label="${RET[o.retailer]}: see this product in Fair Whack">${info}</a>`}
       <div class="wtb-p"><b class="num" data-cents="${o.effective ?? ''}"${o.trusted === false ? ' data-unsure' : ''}>${money(o.effective)}${LP}</b>${unitText(o) ? `<span class="num">${esc(unitText(o))}</span>` : ''}</div>
-      ${o.url ? `<a class="wtb-go" href="${esc(o.url)}" target="_blank" rel="noopener noreferrer" aria-label="View at ${RET[o.retailer]} (opens their website)">View${SVG_EXT}</a>` : '<span class="wtb-go off"></span>'}
+      ${o.url ? `<a class="wtb-go" href="${esc(o.url)}" target="_blank" rel="noopener noreferrer" aria-label="View at ${RET[o.retailer]} (opens their website)">Shop${SVG_EXT}</a>` : '<span class="wtb-go off"></span>'}
     </div>`;
   };
   return `<h2>Where to buy</h2><div class="group wtb">${rows.map(row).join('')}</div>`;
