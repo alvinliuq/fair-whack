@@ -404,6 +404,7 @@ export async function convoPage(key) {
   };
   $('#stk')?.addEventListener('click', () => gifSheet(sendGif));
   if (ctx.state.stickers) setTimeout(() => gifFetch('stickers', '', 0).catch(() => {}), 1200);
+  setTimeout(() => ctx.soc.prefetchList?.().catch(() => {}), 2000); // My List for "Share a product", ready before it's asked for
   $('#compose').onsubmit = async (e) => {
     e.preventDefault();
     const text = ta.value.trim();
@@ -439,6 +440,7 @@ export async function convoPage(key) {
     };
   };
   $('#pick').onclick = () => {
+    ctx.soc.prefetchList?.();
     const friendLike = isGroup ? { id: '', name: 'the group' } : conv.friend;
     ctx.sheet(`<div class="card menu">
       <button data-act="prod"><span class="ic">🛒</span><span>Share a product<span class="sub">From My List</span></span></button>

@@ -1195,22 +1195,26 @@ async function cleanCategory(env, userId, raw) {
 }
 
 route('GET', '/api/lists', async ({ env, user }) => {
-  const listId = await myListId(env, user.id);
-  const items = (await env.DB.prepare(`SELECT li.id AS item_id, li.list_id, li.alert_mode, li.target_cents, li.category AS picked, ${COLS.split(',').map((c) => 'p.' + c.trim()).join(', ')}
+  // Everything that doesn't depend on the items is read at the same time (5 Dec: the list loads faster).
+  const [listId, itemRes, hidden, categories] = await Promise.all([
+    myListId(env, user.id),
+    env.DB.prepare(`SELECT li.id AS item_id, li.list_id, li.alert_mode, li.target_cents, li.category AS picked, ${COLS.split(',').map((c) => 'p.' + c.trim()).join(', ')}
       FROM list_items li JOIN lists l ON l.id = li.list_id JOIN retailer_product p ON p.id = li.product_id
-      WHERE l.user_id = ? ORDER BY li.created_at DESC`).bind(user.id).all()).results;
-  // Best current offer for each item across matched products.
+      WHERE l.user_id = ? ORDER BY li.created_at DESC`).bind(user.id).all(),
+    hiddenPairs(env, user.id),
+    listCategories(env, user.id),
+  ]);
+  const items = itemRes.results;
+  // Best current offer for each item across matched products (the chunks are read together).
   const canons = [...new Set(items.map((i) => i.canonical_product_id).filter(Boolean))];
   const twins = new Map();
-  for (let i = 0; i < canons.length; i += 80) {
-    const chunk = canons.slice(i, i + 80);
-    const rows = (await env.DB.prepare(`SELECT ${COLS} FROM retailer_product WHERE canonical_product_id IN (${chunk.map(() => '?').join(',')}) AND ${ACT}`).bind(...chunk).all()).results;
-    for (const r of rows) {
-      if (!twins.has(r.canonical_product_id)) twins.set(r.canonical_product_id, []);
-      twins.get(r.canonical_product_id).push(pub(r));
-    }
+  const chunks = [];
+  for (let i = 0; i < canons.length; i += 80) chunks.push(canons.slice(i, i + 80));
+  const found = await Promise.all(chunks.map((chunk) => env.DB.prepare(`SELECT ${COLS} FROM retailer_product WHERE canonical_product_id IN (${chunk.map(() => '?').join(',')}) AND ${ACT}`).bind(...chunk).all()));
+  for (const { results: rows } of found) for (const r of rows) {
+    if (!twins.has(r.canonical_product_id)) twins.set(r.canonical_product_id, []);
+    twins.get(r.canonical_product_id).push(pub(r));
   }
-  const hidden = await hiddenPairs(env, user.id);
   const list = { id: listId, name: 'My List', retailer: null, items: [] };
   for (const it of items) {
     const product = pub(it);
@@ -1219,7 +1223,7 @@ route('GET', '/api/lists', async ({ env, user }) => {
     offers.sort(sortListOffers);
     list.items.push({ id: it.item_id, alertMode: it.alert_mode, target: it.target_cents, category: listCatOf(it.picked, it.category), product, best: offers[0], offers });
   }
-  return json({ lists: [list], categories: await listCategories(env, user.id) });
+  return json({ lists: [list], categories });
 });
 
 async function addItem(env, user, listId, b) {
