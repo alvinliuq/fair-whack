@@ -1745,7 +1745,14 @@ input, textarea, [contenteditable="true"] { -webkit-user-select: text; user-sele
 .pk-ck svg { width: 14px; height: 14px; fill: none; stroke: #fff; stroke-width: 3.5; stroke-linecap: round; stroke-linejoin: round; display: none; }
 .pk-row.on .pk-ck { background: var(--grape); border-color: var(--grape); }
 .pk-row.on .pk-ck svg { display: block; }
-.pk-dock { position: sticky; bottom: calc(-18px - var(--safe-b)); margin: 0 -16px calc(-18px - var(--safe-b)); padding: 10px 16px calc(14px + var(--safe-b)); background: var(--paper); border-top: 1px solid var(--line); }
+/* The sheet is a column: title (fixed) / list (the only part that scrolls) / Send area (fixed). */
+.sheet .panel.pk-panel { display: flex; flex-direction: column; height: 88dvh; overflow: hidden; padding-bottom: 0; overscroll-behavior: contain; }
+.pk-head { flex: none; }
+.pk-scroll { flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; margin: 0 -16px; padding: 0 16px 10px; }
+.pk-scroll > .cat-sec:first-child { margin-top: 0; }
+.pk-sec .card.pk-multi { padding: 0; }
+.pk-sec .cat-h .pk-on { margin-left: auto; font-size: 12px; font-weight: 700; color: var(--grape); }
+.pk-dock { flex: none; margin: 0 -16px; padding: 10px 16px calc(14px + var(--safe-b)); background: var(--paper); border-top: 1px solid var(--line); }
 .pk-chips { display: flex; gap: 6px; overflow: hidden; margin-bottom: 8px; }
 .pk-chips:empty { display: none; }
 .pk-chip { flex: 0 1 auto; min-width: 0; max-width: 34%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 600; background: var(--lilac-soft); color: var(--grape-d); border-radius: 999px; padding: 3px 9px; }

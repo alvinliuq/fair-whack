@@ -1062,21 +1062,53 @@ export async function recommendSheet(person) {
  * sending; the note goes once, after the products.
  */
 const SHARE_MAX = 10;
+const SHARE_FOLD = 'fw.shareFolded';
+const shareFolded = () => { try { return new Set(JSON.parse(localStorage.getItem(SHARE_FOLD) || '[]')); } catch { return new Set(); } };
+const setShareFolded = (set) => { try { localStorage.setItem(SHARE_FOLD, JSON.stringify([...set])); } catch { /* private mode */ } };
+
+/**
+ * Share from My List (5 Dec): choose up to 10 products, then send them together. onSend(productIds, note) does the
+ * sending; the note goes once, after the products. The title and the Send area stay put; only the list scrolls
+ * (and never drags the chat behind it). Products are grouped by category like My List, and a category can be folded.
+ */
 export async function pickFromList(friend, onSend) {
   const { sheet, api, esc, toast, thumb, RET, money } = ctx;
   sheet(`<h3>Share from My List</h3><p class="muted">Loading…</p>`);
-  let items = [];
-  try { items = (await api('/api/lists')).lists[0]?.items || []; } catch (e) { toast(e.message); }
+  let items = [], cats = [];
+  try { const d = await api('/api/lists'); items = d.lists[0]?.items || []; cats = d.categories || []; } catch (e) { toast(e.message); }
   const sh = $('#sheet');
   if (sh.hidden) return;
   if (!items.length) { sheet('<h3>Share from My List</h3><div class="empty" style="margin:0"><b>Your list is empty</b>Open any product and tap Share to send it to a friend.</div>'); return; }
-  // Each row: picture | name (one line) and store (second line) | price | tick — prices and ticks line up.
-  sheet(`<h3 class="pk-title">Share from My List</h3><p class="pk-lim">At most ${SHARE_MAX} products in 1 send</p>
-    <div class="card pk-multi">${items.map((it) => `<button type="button" class="pk-row" role="checkbox" aria-checked="false" data-pid="${esc(it.best.id)}">${thumb(it.best)}<span class="pk-tx"><b class="pk-nm">${esc(it.product.name)}</b><span class="pk-st"><span class="ret ${it.best.retailer}">${RET[it.best.retailer] || ''}</span></span></span><b class="pk-pr num">${money(it.best.effective)}</b><span class="pk-ck" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span></button>`).join('')}</div>
+  // Categories in My List's order; anything without one goes last.
+  const order = [...cats, ...new Set(items.map((it) => it.category || 'Other').filter((c) => !cats.includes(c)))];
+  const groups = order.map((c) => [c, items.filter((it) => (it.category || 'Other') === c)]).filter(([, l]) => l.length);
+  const folded = shareFolded();
+  const row = (it) => `<button type="button" class="pk-row" role="checkbox" aria-checked="false" data-pid="${esc(it.best.id)}">${thumb(it.best)}<span class="pk-tx"><b class="pk-nm">${esc(it.product.name)}</b><span class="pk-st"><span class="ret ${it.best.retailer}">${RET[it.best.retailer] || ''}</span></span></span><b class="pk-pr num">${money(it.best.effective)}</b><span class="pk-ck" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span></button>`;
+  const body = groups.length > 1
+    ? groups.map(([c, l]) => `<section class="cat-sec pk-sec ${folded.has(c) ? 'shut' : ''}" data-cat="${esc(c)}"><button type="button" class="cat-h" aria-expanded="${!folded.has(c)}"><span class="chev" aria-hidden="true">›</span>${esc(c)}<span class="cnt">${l.length}</span><span class="pk-on"></span></button><div class="card pk-multi">${l.map(row).join('')}</div></section>`).join('')
+    : `<div class="card pk-multi">${items.map(row).join('')}</div>`;
+  sheet(`<div class="pk-head"><h3 class="pk-title">Share from My List</h3><p class="pk-lim">At most ${SHARE_MAX} products in 1 send</p></div>
+    <div class="pk-scroll">${body}</div>
     <div class="pk-dock"><div class="pk-chips"></div><button type="button" class="btn pk-go" disabled>Choose products to send</button>
       <input id="pk-note" class="pk-note" maxlength="200" placeholder="Add a note (optional)" aria-label="Note, sent after the products"></div>`);
-  const list = $('#sheet .pk-multi'), go = $('#sheet .pk-go'), lim = $('#sheet .pk-lim'), chips = $('#sheet .pk-chips');
-  const rows = [...list.querySelectorAll('[data-pid]')];
+  const panel = $('#sheet .panel');
+  panel.classList.add('pk-panel');
+  const scroller = $('#sheet .pk-scroll'), go = $('#sheet .pk-go'), lim = $('#sheet .pk-lim'), chips = $('#sheet .pk-chips');
+  // iPhone: a swipe must never move the chat behind the sheet. Only the list scrolls, and not past its ends.
+  let startY = 0;
+  const onStart = (e) => { startY = e.touches[0].clientY; };
+  const onMove = (e) => {
+    const inList = e.target.closest?.('.pk-scroll');
+    if (!inList) { if (!e.target.closest?.('input')) e.preventDefault(); return; }
+    const dy = e.touches[0].clientY - startY;
+    const atTop = scroller.scrollTop <= 0, atEnd = scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 1;
+    if ((dy > 0 && atTop) || (dy < 0 && atEnd)) e.preventDefault();
+  };
+  sh.addEventListener('touchstart', onStart, { passive: true });
+  sh.addEventListener('touchmove', onMove, { passive: false });
+  const unbind = () => { sh.removeEventListener('touchstart', onStart); sh.removeEventListener('touchmove', onMove); };
+  new MutationObserver((_, o) => { if (sh.hidden || !sh.contains(panel)) { unbind(); o.disconnect(); } }).observe(sh, { attributes: true, childList: true });
+  const rows = [...scroller.querySelectorAll('[data-pid]')];
   const picked = []; // in the order tapped
   const nameOf = (id) => items.find((it) => it.best.id === id)?.product.name || '';
   const update = () => {
@@ -1086,13 +1118,25 @@ export async function pickFromList(friend, onSend) {
       r.classList.toggle('on', on); r.setAttribute('aria-checked', on);
       r.classList.toggle('off', full && !on); r.setAttribute('aria-disabled', full && !on);
     }
+    // A folded category still shows how many of its products are chosen.
+    for (const sec of scroller.querySelectorAll('.pk-sec')) {
+      const k = [...sec.querySelectorAll('[data-pid]')].filter((r) => picked.includes(r.dataset.pid)).length;
+      sec.querySelector('.pk-on').textContent = k ? `${k} chosen` : '';
+    }
     go.disabled = !n;
     go.textContent = n ? `Send ${n} product${n > 1 ? 's' : ''}` : 'Choose products to send';
     lim.textContent = !n ? `At most ${SHARE_MAX} products in 1 send` : full ? `That’s ${SHARE_MAX} — the most in 1 send` : `You can choose ${SHARE_MAX - n} more`;
     lim.classList.toggle('on', n > 0);
     chips.innerHTML = picked.slice(0, 3).map((id) => `<span class="pk-chip">${esc(nameOf(id))}</span>`).join('') + (n > 3 ? `<span class="pk-chip more">+${n - 3}</span>` : '');
   };
-  list.addEventListener('click', (e) => {
+  scroller.addEventListener('click', (e) => {
+    const h = e.target.closest('.cat-h');
+    if (h) {
+      const sec = h.closest('.pk-sec'), c = sec.dataset.cat, shut = !sec.classList.contains('shut');
+      sec.classList.toggle('shut', shut); h.setAttribute('aria-expanded', !shut);
+      const f = shareFolded(); if (shut) f.add(c); else f.delete(c); setShareFolded(f);
+      return;
+    }
     const r = e.target.closest('[data-pid]');
     if (!r) return;
     const i = picked.indexOf(r.dataset.pid);
