@@ -1724,3 +1724,24 @@ input, textarea, [contenteditable="true"] { -webkit-user-select: text; user-sele
 .lr-list { margin: 8px 0 16px; padding-left: 20px; line-height: 1.5; }
 .lr-list li { margin: 4px 0; }
 .bubble.gifm.pending .meta { opacity: .6; }
+/* Share from My List, several at once (5 Dec): tick up to 10, one Send button pinned at the bottom. */
+.pk-hd { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+.pk-hd h3 { margin: 0 !important; }
+.pk-all { font-weight: 700; font-size: 14px; }
+.pk-hint { margin: 6px 2px 10px; }
+.pk-hint.full { color: var(--grape-d); font-weight: 700; }
+.pick-list.pk-multi { max-height: none; overflow: visible; padding: 0; }
+.pk-multi .r.pick { align-items: center; }
+.pk-multi .r.pick.on { background: var(--lilac-soft); }
+.pk-multi .r.pick.off { opacity: .4; }
+.pk-ck { flex: none; width: 24px; height: 24px; border-radius: 50%; border: 2px solid var(--lilac); display: grid; place-items: center; box-sizing: border-box; }
+.pk-ck svg { width: 14px; height: 14px; fill: none; stroke: #fff; stroke-width: 3.5; stroke-linecap: round; stroke-linejoin: round; display: none; }
+.r.on .pk-ck { background: var(--grape); border-color: var(--grape); }
+.r.on .pk-ck svg { display: block; }
+.pk-dock { position: sticky; bottom: calc(-18px - var(--safe-b)); margin: 0 -16px calc(-18px - var(--safe-b)); padding: 10px 16px calc(14px + var(--safe-b)); background: var(--paper); border-top: 1px solid var(--line); }
+.pk-chips { display: flex; gap: 6px; overflow: hidden; margin-bottom: 8px; }
+.pk-chips:empty { display: none; }
+.pk-chip { flex: 0 1 auto; min-width: 0; max-width: 34%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 600; background: var(--lilac-soft); color: var(--grape-d); border-radius: 999px; padding: 3px 9px; }
+.pk-chip.more { flex: none; }
+.pk-go { width: 100%; }
+.pk-go:disabled { opacity: .45; }

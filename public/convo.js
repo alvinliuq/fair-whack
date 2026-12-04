@@ -443,7 +443,11 @@ export async function convoPage(key) {
     ctx.sheet(`<div class="card menu">
       <button data-act="prod"><span class="ic">🛒</span><span>Share a product<span class="sub">From My List</span></span></button>
       <button data-act="friend"><span class="ic">🤝</span><span>Recommend a friend<span class="sub">Send ${isGroup ? 'the group' : E(conv.title)} a friend's card</span></span></button></div>`);
-    $('#sheet [data-act=prod]').onclick = () => ctx.soc.pickFromList(friendLike, (p, note) => send({ product_id: p.id, text: note }));
+    $('#sheet [data-act=prod]').onclick = () => ctx.soc.pickFromList(friendLike, async (ids, note) => {
+      const r = await api(`/api/conv/${enc(key)}/products`, { method: 'POST', body: { product_ids: ids, text: note } });
+      for (const m of r.messages) msgs.set(m.id, m);
+      draw(); after();
+    });
     $('#sheet [data-act=friend]').onclick = () => ctx.soc.pickFriend(friendLike, (cid, note) => send({ contact_id: cid, text: note }));
   };
   $('.chat-addp')?.addEventListener('click', () => ctx.soc.newGroupSheet(conv.friend));

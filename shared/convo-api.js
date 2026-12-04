@@ -19,6 +19,7 @@ const TEXT_MAX = 2000;
 const EDIT_MS = 15 * 60e3;
 const TYPING_MS = 7000;
 const PIN_MAX = 3;
+const SHARE_MAX = 10; // products shared at once from My List
 const FOREVER = '9999-12-31T00:00:00.000Z';
 
 import { cleanGif } from './giphy-api.js';
@@ -304,6 +305,54 @@ export function registerConvoRoutes(d) {
     }
     return [...hits];
   }
+
+  /**
+   * Share several products from My List at once (5 Dec): { product_ids: [up to 10], text }. Each product is its own
+   * card in the chat (in the order chosen); the note, if any, follows as one text message. One notification.
+   */
+  route('POST', '/api/conv/:key/products', async ({ env, user, params, request, waitUntil }) => {
+    const me = await ensureSocial(env, user);
+    const c = await open(env, me.id, params.key);
+    if (c.gone) throw new HttpError(400, c.gone.reason === 'dissolved' ? 'This group was dissolved' : 'You were removed from this group');
+    const b = await body(request);
+    const ids = [...new Set((Array.isArray(b.product_ids) ? b.product_ids : []).map(String))];
+    if (!ids.length) throw new HttpError(400, 'Choose at least one product');
+    if (ids.length > SHARE_MAX) throw new HttpError(400, `You can send up to ${SHARE_MAX} products at a time`);
+    const text = String(b.text || '').replace(/^\s+|\s+$/g, '').slice(0, TEXT_MAX) || null;
+    const found = new Map((await all(env, `SELECT id, name FROM retailer_product WHERE id IN (${qs(ids.length)})`, ...ids)).map((p) => [p.id, p]));
+    const prods = ids.map((id) => found.get(id)).filter(Boolean);
+    if (!prods.length) throw new HttpError(404, 'Product not found');
+    await d.rateCheck(env, me.id);
+    const to = c.kind === 'dm' ? c.friend.id : c.pair;
+    const t0 = Date.now();
+    const at = (i) => new Date(t0 + i).toISOString(); // one millisecond apart: they keep the chosen order
+    const rows = prods.map((p, i) => ({ id: uid(), pair: c.pair, from_user: me.id, to_user: to, kind: 'product', body: null, product_id: p.id, contact_id: null, quote_id: null, forwarded: 0, mentions: null, created_at: at(i) }));
+    if (text) rows.push({ id: uid(), pair: c.pair, from_user: me.id, to_user: to, kind: 'text', body: text, product_id: null, contact_id: null, quote_id: null, forwarded: 0, mentions: c.kind === 'group' ? JSON.stringify(mentionsIn(text, c.members, me.id)) : null, created_at: at(prods.length) });
+    for (const r of rows) if (r.mentions === '[]') r.mentions = null;
+    const last = rows[rows.length - 1].created_at;
+    const stmts = rows.map((r) => env.DB.prepare(`INSERT INTO chat_messages (id, pair, from_user, to_user, kind, body, product_id, contact_id, quote_id, forwarded, mentions, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, 0, ?, ?)`).bind(r.id, r.pair, r.from_user, r.to_user, r.kind, r.body, r.product_id, r.mentions, r.created_at));
+    stmts.push(env.DB.prepare(`INSERT INTO chat_reads (user_id, pair, read_at, typing_at) VALUES (?, ?, ?, NULL) ON CONFLICT(user_id, pair) DO UPDATE SET read_at = excluded.read_at, typing_at = NULL`).bind(me.id, c.pair, last));
+    if (c.kind === 'group') stmts.push(env.DB.prepare('UPDATE chat_groups SET updated_at = ? WHERE id = ?').bind(last, c.group.id));
+    if (c.kind === 'dm') for (const p of prods) {
+      stmts.push(env.DB.prepare('DELETE FROM shares WHERE from_user = ? AND to_user = ? AND product_id = ?').bind(me.id, c.friend.id, p.id));
+      stmts.push(env.DB.prepare('INSERT INTO shares (id, from_user, to_user, product_id, note, created_at) VALUES (?, ?, ?, ?, ?, ?)').bind(uid(), me.id, c.friend.id, p.id, text, last));
+    }
+    await env.DB.batch(stmts);
+    const what = prods.length === 1 ? `Shared ${prods[0].name}` : `Shared ${prods.length} products: ${prods.slice(0, 2).map((p) => p.name).join(', ')}${prods.length > 2 ? '…' : ''}`;
+    const full = what + (text ? ` — “${text}”` : '');
+    const pushes = [];
+    if (c.kind === 'dm') pushes.push(() => d.pushChat(env, c.friend.id, c.pair, me.name, full, me.id));
+    else {
+      const title = c.group.name || 'Group chat';
+      const mentioned = text ? mentionsIn(text, c.members, me.id) : [];
+      for (const u of c.members) if (u.id !== me.id) pushes.push(() => d.pushChat(env, u.id, c.pair, mentioned.includes(u.id) ? `${me.name} mentioned you in ${title}` : title, `${me.name}: ${full.replace(/^Shared/, 'shared')}`, me.id, `/#/group/${encodeURIComponent(c.group.id)}`, mentioned.includes(u.id)));
+    }
+    const sendAll = async () => { for (const f of pushes) await f().catch(() => {}); };
+    if (waitUntil) waitUntil(sendAll()); else await sendAll();
+    const names = new Map([[me.id, me.name], ...c.members.map((u) => [u.id, u.name])]);
+    return json({ ok: true, messages: await out(env, me.id, rows, names) });
+  });
 
   /** Send: { text } | { product_id, text } | { contact_id, text }, optional quote_id (reply) and forwarded. */
   route('POST', '/api/conv/:key', async ({ env, user, params, request, waitUntil }) => {

@@ -268,3 +268,28 @@ test('stickers and GIFs: GIPHY search through the server, send, list preview, qu
   // Edits are for text only.
   assert.equal((await a.call(`/api/chat-messages/${s.message.id}`, { text: 'x' }, 'PUT')).status, 400);
 });
+
+test('share several products from My List at once: order kept, note last, limit 10, one push', async () => {
+  const { person, befriend, env } = setup();
+  const a = await person('Ann'), b = await person('Ben'), c = await person('Cat');
+  await befriend(a, b); await befriend(a, c);
+  const now = new Date().toISOString();
+  for (let i = 2; i <= 12; i++) env.DB.raw.prepare("INSERT INTO retailer_product (id, retailer, retailer_product_id, name, cur_price_cents, cur_captured_at, canonical_product_id) VALUES (?, 'jbhifi', ?, ?, 1000, ?, ?)").run(`jbhifi:${i}`, String(i), `Thing ${i}`, now, `c${i}`);
+  const r = await a.call(`/api/conv/${k(b.id)}/products`, { product_ids: ['jbhifi:3', 'jbhifi:1', 'jbhifi:2'], text: 'All on special' });
+  assert.deepEqual(r.messages.map((m) => m.kind), ['product', 'product', 'product', 'text']);
+  assert.deepEqual(r.messages.slice(0, 3).map((m) => m.product.id), ['jbhifi:3', 'jbhifi:1', 'jbhifi:2']);
+  assert.equal(r.messages[3].text, 'All on special');
+  const seen = await b.call(`/api/conv/${k(a.id)}`);
+  assert.deepEqual(seen.messages.slice(-4).map((m) => m.kind), ['product', 'product', 'product', 'text']);
+  assert.equal((await b.call('/api/conv')).chats.find((x) => x.key === a.id).last.text, 'All on special');
+  const pushes = env.DB.raw.prepare("SELECT body FROM notifications WHERE user_id = ? AND kind = 'chat'").all(b.id);
+  assert.equal(pushes.length, 1);
+  assert.match(pushes[0].body, /Shared 3 products/);
+  // More than 10 is refused; no note means products only.
+  const eleven = Array.from({ length: 11 }, (_, i) => `jbhifi:${i + 2}`);
+  assert.equal((await a.call(`/api/conv/${k(b.id)}/products`, { product_ids: eleven })).status, 400);
+  const g = await a.call('/api/groups', { members: [b.id, c.id], name: 'Fam' });
+  const gr = await a.call(`/api/conv/${k('g:' + g.id)}/products`, { product_ids: eleven.slice(0, 10) });
+  assert.equal(gr.messages.length, 10);
+  assert.ok(gr.messages.every((m) => m.kind === 'product'));
+});
