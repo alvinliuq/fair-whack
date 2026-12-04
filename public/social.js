@@ -1089,11 +1089,11 @@ export async function pickFromList(friend, onSend) {
     : `<div class="card pk-multi">${items.map(row).join('')}</div>`;
   sheet(`<div class="pk-head"><h3 class="pk-title">Share from My List</h3><p class="pk-lim">At most ${SHARE_MAX} products in 1 send</p></div>
     <div class="pk-scroll">${body}</div>
-    <div class="pk-dock"><div class="pk-chips"></div><button type="button" class="btn pk-go" disabled>Choose products to send</button>
+    <div class="pk-dock"><button type="button" class="btn pk-go" disabled>Choose products to send</button>
       <input id="pk-note" class="pk-note" maxlength="200" placeholder="Add a note (optional)" aria-label="Note, sent after the products"></div>`);
   const panel = $('#sheet .panel');
   panel.classList.add('pk-panel');
-  const scroller = $('#sheet .pk-scroll'), go = $('#sheet .pk-go'), lim = $('#sheet .pk-lim'), chips = $('#sheet .pk-chips');
+  const scroller = $('#sheet .pk-scroll'), go = $('#sheet .pk-go'), lim = $('#sheet .pk-lim');
   // iPhone: a swipe must never move the chat behind the sheet. Only the list scrolls, and not past its ends.
   let startY = 0;
   const onStart = (e) => { startY = e.touches[0].clientY; };
@@ -1110,7 +1110,6 @@ export async function pickFromList(friend, onSend) {
   new MutationObserver((_, o) => { if (sh.hidden || !sh.contains(panel)) { unbind(); o.disconnect(); } }).observe(sh, { attributes: true, childList: true });
   const rows = [...scroller.querySelectorAll('[data-pid]')];
   const picked = []; // in the order tapped
-  const nameOf = (id) => items.find((it) => it.best.id === id)?.product.name || '';
   const update = () => {
     const n = picked.length, full = n >= SHARE_MAX;
     for (const r of rows) {
@@ -1127,7 +1126,6 @@ export async function pickFromList(friend, onSend) {
     go.textContent = n ? `Send ${n} product${n > 1 ? 's' : ''}` : 'Choose products to send';
     lim.textContent = !n ? `At most ${SHARE_MAX} products in 1 send` : full ? `That’s ${SHARE_MAX} — the most in 1 send` : `You can choose ${SHARE_MAX - n} more`;
     lim.classList.toggle('on', n > 0);
-    chips.innerHTML = picked.slice(0, 3).map((id) => `<span class="pk-chip">${esc(nameOf(id))}</span>`).join('') + (n > 3 ? `<span class="pk-chip more">+${n - 3}</span>` : '');
   };
   scroller.addEventListener('click', (e) => {
     const h = e.target.closest('.cat-h');
