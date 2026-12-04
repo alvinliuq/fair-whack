@@ -241,13 +241,19 @@ function catOrder(retailer, names) {
   return names.sort((a, b) => pos(a.name) - pos(b.name) || (b.count - a.count));
 }
 
-route('GET', '/api/me', async ({ user, env }) => json({
+route('GET', '/api/me', async ({ user, env }) => {
+  // Products taken off My List because they're no longer sold, not yet shown to the person (5 Dec).
+  const listRemovals = (await env.DB.prepare(`SELECT id, product_name AS name, retailer, created_at AS at FROM list_removals
+      WHERE user_id = ? AND seen_at IS NULL ORDER BY created_at DESC LIMIT 20`).bind(user.id).all().catch(() => ({ results: [] }))).results;
+  return json({
   user: { id: user.id, name: user.name, isAdmin: !!user.is_admin, brandAlerts: user.brand_alerts !== 0 },
   profile: profileOf(user),
   needsProfile: !user.profile_done_at,
   vapidPublicKey: env.VAPID_PUBLIC_KEY || null,
   stickers: !!env.GIPHY_API_KEY,
-}));
+  listRemovals,
+});
+});
 
 route('GET', '/api/profile/options', async () => json({ ageRanges: AGE_RANGES, genders: GENDERS, household: HOUSEHOLD, categories: SHOP_CATEGORIES }));
 
@@ -1265,10 +1271,15 @@ async function zyteAllowed(env) {
   return Number(r?.m || 0) < ZYTE_MONTHLY_STOP_USD && Number(r?.d || 0) < VERIFY.dailyZyteUsd;
 }
 
-function verifyStatements(env, p, r, at) {
+function verifyStatements(env, p, r, at, { noReport = false } = {}) {
   const set = (status, extra = '', binds = []) => env.DB.prepare(`UPDATE retailer_product SET verified_at = ?, verify_status = ?${extra} WHERE id = ?`).bind(at, status, ...binds, p.id);
   if (r.status === 'unverifiable') return { status: 'unverifiable', stmts: [set('unverifiable')] };
-  if (r.status === 'gone') return { status: 'gone', stmts: [set('gone', ', cur_in_stock = 0')] };
+  if (r.status === 'gone') {
+    const stmts = [set('gone', ', cur_in_stock = 0')];
+    // Found gone by Fair Whack's own check (5 Dec): an open report waits in Admin → Price reports for the admin to confirm and remove.
+    if (!noReport && p.verify_status !== 'gone') stmts.push(systemGoneReport(env, p, at));
+    return { status: 'gone', stmts };
+  }
   if (r.status !== 'ok') return { status: 'failed', stmts: [set('failed')] };
   const live = Math.round(r.price * 100);
   if (!plausible(p.cur_price_cents, live)) return { status: 'failed', stmts: [set('failed')] };
@@ -1370,6 +1381,15 @@ const reportCents = (v) => {
   return Number.isFinite(n) && n > 0 && n < 100000 ? Math.round(n * 100) : null;
 };
 
+/** One open "no longer on the website" report from Fair Whack's own check, unless one is already open or the product is removed. */
+function systemGoneReport(env, p, at) {
+  return env.DB.prepare(`INSERT INTO price_reports (product_id, user_id, reason, app_cents, app_was_cents, check_status, status, created_at)
+      SELECT ?, 'system', 'gone', ?, ?, 'gone', 'open', ?
+      WHERE NOT EXISTS (SELECT 1 FROM price_reports WHERE product_id = ? AND status = 'open')
+        AND EXISTS (SELECT 1 FROM retailer_product WHERE id = ? AND removed_at IS NULL)`)
+    .bind(p.id, p.cur_price_cents ?? null, p.cur_was_cents ?? null, at, p.id, p.id);
+}
+
 /** Live-check one product for a report: { status, price } and the product row afterwards. */
 async function reportCheck(env, p) {
   if (p.verified_at && Date.now() - Date.parse(p.verified_at) < PRICE_REPORT.recheckMs) {
@@ -1379,7 +1399,7 @@ async function reportCheck(env, p) {
   }
   const at = nowIso();
   const r = await checkProduct(env, p, { allowZyte: await zyteAllowed(env) }).catch(() => ({ status: 'failed', costUsd: 0 }));
-  const v = verifyStatements(env, p, r, nowIso());
+  const v = verifyStatements(env, p, r, nowIso(), { noReport: true }); // the report itself waits for the admin
   await env.DB.batch(v.stmts);
   if (r.costUsd > 0) {
     await env.DB.prepare(`INSERT INTO pipeline_runs (mode, retailer, started_at, finished_at, status, items, cost_usd, message, provider)
@@ -1404,8 +1424,8 @@ route('POST', '/api/product/:id/price-report', async ({ env, user, params, reque
 
   const shown = pub(p);
   const check = await reportCheck(env, p);
-  // The check fixed it (or found the product gone): the report is closed at once.
-  const autoFixed = check.status === 'changed' || check.status === 'gone';
+  // The check fixed the price: the report is closed at once. A product found gone waits for the admin to confirm and remove it.
+  const autoFixed = check.status === 'changed';
   const status = autoFixed ? 'fixed' : 'open';
   const at = nowIso();
   // One open report per person per product: a second one replaces the first.
@@ -1456,7 +1476,7 @@ route('GET', '/api/admin/price-reports', async ({ env }) => {
     const chunk = ids.slice(i, i + 80);
     for (const p of (await env.DB.prepare(`SELECT ${COLS} FROM retailer_product WHERE id IN (${chunk.map(() => '?').join(',')})`).bind(...chunk).all()).results) prods.set(p.id, pub(p));
   }
-  const out = rows.map((r) => ({ id: r.id, productId: r.product_id, product: prods.get(r.product_id) || null, reporter: r.reporter || '(removed)', reason: r.reason,
+  const out = rows.map((r) => ({ id: r.id, productId: r.product_id, product: prods.get(r.product_id) || null, reporter: r.user_id === 'system' ? 'Fair Whack check' : r.reporter || '(removed)', auto: r.user_id === 'system', reason: r.reason,
     site: r.site_cents, note: r.note, app: r.app_cents, appWas: r.app_was_cents, check: r.check_status, checkPrice: r.check_cents,
     status: r.status, resolution: r.resolution, createdAt: r.created_at, resolvedAt: r.resolved_at }));
   const removed = (await env.DB.prepare(`SELECT ${COLS}, removed_by FROM retailer_product WHERE removed_at IS NOT NULL ORDER BY removed_at DESC LIMIT 50`).all().catch(() => ({ results: [] }))).results
@@ -1489,7 +1509,7 @@ route('POST', '/api/admin/price-reports/:id', async ({ env, user, params, reques
   if (b.action === 'recheck') {
     const c = await reportCheck(env, { ...p, verified_at: null });
     await env.DB.prepare('UPDATE price_reports SET check_status = ?, check_cents = ? WHERE id = ?').bind(c.status, c.price, rep.id).run();
-    if (c.status === 'changed' || c.status === 'gone') await close('recheck').run();
+    if (c.status === 'changed') await close('recheck').run(); // gone: stays open for the admin to remove
     return json({ ok: true, check: c.status, price: c.price });
   }
   throw new HttpError(400, 'Unknown action');
@@ -1501,19 +1521,98 @@ route('POST', '/api/admin/product/:id/remove', async ({ env, user, params, reque
   if (!p) throw new HttpError(404, 'Product not found');
   const b = await body(request).catch(() => ({}));
   const at = nowIso();
+  let lists = { removed: 0, kept: 0, restored: 0 };
   if (b.undo) {
     // verify_status cleared so the next list open or report reads the shop again.
     await env.DB.prepare('UPDATE retailer_product SET removed_at = NULL, removed_by = NULL, verify_status = NULL, verified_at = NULL WHERE id = ?').bind(p.id).run();
+    lists.restored = await restoreListItems(env, p.id);
   } else {
     await env.DB.batch([
       env.DB.prepare(`UPDATE retailer_product SET removed_at = ?, removed_by = ?, verify_status = 'gone', verified_at = ?, cur_in_stock = 0,
           cur_is_special = 0, special_since = NULL WHERE id = ?`).bind(at, user.id, at, p.id),
       env.DB.prepare("UPDATE price_reports SET status = 'fixed', resolution = 'removed', resolved_at = ?, resolved_by = ? WHERE product_id = ? AND status = 'open'").bind(at, user.id, p.id),
     ]);
+    lists = await removeFromLists(env, p.id, at);
   }
   await clearCache(env);
-  return json({ ok: true, removed: !b.undo });
+  return json({ ok: true, removed: !b.undo, lists });
 }, { admin: true });
+
+/**
+ * After a product is removed (5 Dec): every list item that pointed at it — or at an earlier-removed product matched
+ * to it — leaves the person's list, unless the same product is still sold at another store (one the person hasn't
+ * marked "not the same"); then only this store's listing goes and the item stays on their list.
+ * Each removal is kept in list_removals: the person is told on their next app open, and Put back returns it.
+ */
+async function itemsHitBy(env, productId) {
+  const p = await env.DB.prepare('SELECT id, canonical_product_id FROM retailer_product WHERE id = ?').bind(productId).first();
+  if (!p) return { p: null, items: [], twins: [] };
+  const items = (await env.DB.prepare(`SELECT li.id, li.list_id, li.product_id, li.alert_mode, li.target_cents, li.category, li.created_at, l.user_id,
+        rp.name, rp.retailer
+      FROM list_items li JOIN lists l ON l.id = li.list_id JOIN retailer_product rp ON rp.id = li.product_id
+      WHERE li.product_id = ? OR (? IS NOT NULL AND rp.canonical_product_id = ? AND rp.removed_at IS NOT NULL)`)
+    .bind(p.id, p.canonical_product_id, p.canonical_product_id).all()).results;
+  const twins = p.canonical_product_id
+    ? (await env.DB.prepare(`SELECT id, retailer FROM retailer_product WHERE canonical_product_id = ? AND id != ? AND ${ACT} AND cur_price_cents IS NOT NULL`)
+      .bind(p.canonical_product_id, p.id).all()).results
+    : [];
+  return { p, items, twins };
+}
+async function stillSoldFor(env, item, twins, hiddenCache) {
+  if (!twins.length) return false;
+  if (!hiddenCache.has(item.user_id)) hiddenCache.set(item.user_id, await hiddenPairs(env, item.user_id));
+  const hidden = hiddenCache.get(item.user_id);
+  return twins.some((t) => t.id !== item.product_id && !hidden.has(`${item.product_id}|${t.id}`));
+}
+async function removeFromLists(env, productId, at) {
+  const { items, twins } = await itemsHitBy(env, productId);
+  const hiddenCache = new Map();
+  const stmts = [];
+  let removed = 0, kept = 0;
+  for (const it of items) {
+    if (await stillSoldFor(env, it, twins, hiddenCache)) { kept++; continue; }
+    removed++;
+    stmts.push(
+      env.DB.prepare(`INSERT INTO list_removals (user_id, list_id, product_id, removed_product_id, product_name, retailer, alert_mode, target_cents, category, item_created_at, created_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        .bind(it.user_id, it.list_id, it.product_id, productId, it.name, it.retailer, it.alert_mode, it.target_cents, it.category, it.created_at, at),
+      env.DB.prepare('DELETE FROM list_items WHERE id = ?').bind(it.id),
+    );
+  }
+  for (let i = 0; i < stmts.length; i += 80) await env.DB.batch(stmts.slice(i, i + 80));
+  return { removed, kept };
+}
+/** Put back: list items that this product's removal took off lists return (unseen notices are dropped). */
+async function restoreListItems(env, productId) {
+  const rows = (await env.DB.prepare('SELECT * FROM list_removals WHERE removed_product_id = ?').bind(productId).all()).results;
+  const stmts = [];
+  for (const r of rows) {
+    stmts.push(
+      env.DB.prepare(`INSERT INTO list_items (id, list_id, product_id, alert_mode, target_cents, created_at, category)
+          SELECT ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM lists WHERE id = ?) ON CONFLICT(list_id, product_id) DO NOTHING`)
+        .bind(uid(), r.list_id, r.product_id, r.alert_mode || 'any', r.target_cents, r.item_created_at || nowIso(), r.category, r.list_id),
+      env.DB.prepare('DELETE FROM list_removals WHERE id = ?').bind(r.id),
+    );
+  }
+  for (let i = 0; i < stmts.length; i += 80) await env.DB.batch(stmts.slice(i, i + 80));
+  return rows.length;
+}
+
+/** Before removing: who has it on their list, and whether it's still sold elsewhere (then lists keep it). */
+route('GET', '/api/admin/product/:id/remove-preview', async ({ env, params }) => {
+  const { p, items, twins } = await itemsHitBy(env, params.id);
+  if (!p) throw new HttpError(404, 'Product not found');
+  const hiddenCache = new Map();
+  let leave = 0, stay = 0;
+  for (const it of items) (await stillSoldFor(env, it, twins, hiddenCache)) ? stay++ : leave++;
+  return json({ otherStores: [...new Set(twins.map((t) => t.retailer))], leave, stay });
+}, { admin: true });
+
+// Removed from My List because it's no longer sold: shown once, on the person's next app open.
+route('POST', '/api/list-removals/seen', async ({ env, user }) => {
+  await env.DB.prepare('UPDATE list_removals SET seen_at = ? WHERE user_id = ? AND seen_at IS NULL').bind(nowIso(), user.id).run();
+  return json({ ok: true });
+});
 
 // Older app versions still send the list id; it is always the person's one list now.
 route('POST', '/api/lists/:id/items', async ({ env, user, request, params }) => {

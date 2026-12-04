@@ -1954,16 +1954,40 @@ views.adminchat = async () => (await soc()).adminReportsPage();
 // Admin → Price reports (4 Dec): what the live check couldn't settle. Set the right price, check the shop again, or dismiss.
 const PR_LABEL = Object.fromEntries(PR_REASONS);
 const PR_CHECK = { changed: 'fixed by live check', ok: 'shop page shows our price', gone: 'no longer on the website', failed: "couldn't read the shop page", unverifiable: 'no shop page we can read', skipped: 'checked minutes before' };
+/** Opening the app (5 Dec): products taken off My List because they're no longer sold. Shown once. */
+function listRemovalsNotice(rows) {
+  const line = (x) => `<li><b>${esc(x.name || 'A product')}</b> is no longer sold at ${esc(RET[x.retailer] || x.retailer || 'the store')}.</li>`;
+  sheet(`<h3>${rows.length === 1 ? 'Removed from your list' : `${rows.length} items removed from your list`}</h3>
+    <p class="small muted" style="margin-top:0">${rows.length === 1 ? 'This product has' : 'These products have'} been taken off your list because ${rows.length === 1 ? "it's" : "they're"} no longer sold:</p>
+    <ul class="lr-list">${rows.map(line).join('')}</ul>
+    <button class="btn block" id="lrok">OK</button>`, (sh, close) => { $('#lrok', sh).onclick = close; });
+  api('/api/list-removals/seen', { method: 'POST', body: {} }).catch(() => {});
+  loadSaved().catch(() => {});
+}
 /** Admin: confirm, then remove a product that is no longer sold. */
-function removeProductSheet(p, done) {
-  sheet(`<h3>Remove this product?</h3>
-    <div class="pr-prod">${thumb(p)}<div><span class="ret ${p.retailer}">${esc(RET[p.retailer] || p.retailer)}</span><div class="small"><b>${esc(p.name)}</b>${p.size ? ` · ${esc(p.size)}` : ''}</div></div></div>
-    <p class="small">It disappears from search, Browse, Home, deals and price comparisons for everyone, and data runs won't bring it back. Anyone who has it on My List sees it as no longer sold. You can put it back from Admin → Price reports.</p>
+async function removeProductSheet(p, done) {
+  const store = RET[p.retailer] || p.retailer;
+  let pv = null;
+  try { pv = await api(`/api/admin/product/${encodeURIComponent(p.id)}/remove-preview`); } catch (e) { toast(e.message); return; }
+  const people = (n) => `${n} ${n === 1 ? 'person' : 'people'}`;
+  const others = pv.otherStores.map((r) => RET[r] || r);
+  const lists = !pv.leave && !pv.stay ? 'Nobody has it on My List.'
+    : [pv.leave ? `<b>Taken off ${people(pv.leave)}'s My List</b> — they'll be told next time they open Fair Whack.` : '',
+      pv.stay ? `<b>Stays on ${people(pv.stay)}'s My List</b> — still sold at ${esc(others.join(', '))}, so only ${esc(store)}'s listing goes.` : ''].filter(Boolean).join(' ');
+  sheet(`<h3>${others.length ? `Remove ${esc(store)}'s listing?` : 'Remove this product?'}</h3>
+    <div class="pr-prod">${thumb(p)}<div><span class="ret ${p.retailer}">${esc(store)}</span><div class="small"><b>${esc(p.name)}</b>${p.size ? ` · ${esc(p.size)}` : ''}</div></div></div>
+    ${others.length ? `<div class="notice" style="margin:0 0 10px">Also sold at <b>${esc(others.join(', '))}</b>. Only the ${esc(store)} listing is removed; the product stays in Fair Whack.</div>` : ''}
+    <p class="small">The ${esc(store)} listing disappears from search, Browse, Home, deals and price comparisons for everyone, and data runs won't bring it back. ${lists}</p>
+    <p class="small muted">You can put it back from Admin → Price reports; it returns to those lists too.</p>
     <div class="row" style="gap:8px"><button class="btn light" id="rmno" style="flex:1">Cancel</button><button class="btn danger-solid" id="rmyes" style="flex:1">Remove</button></div>`, (sh, close) => {
     $('#rmno', sh).onclick = close;
     $('#rmyes', sh).onclick = async (e) => {
       e.target.disabled = true;
-      try { await api(`/api/admin/product/${encodeURIComponent(p.id)}/remove`, { method: 'POST', body: {} }); close(); pagesChanged(); lowestSeen.clear(); toast('Product removed'); done?.(); }
+      try {
+        const r = await api(`/api/admin/product/${encodeURIComponent(p.id)}/remove`, { method: 'POST', body: {} });
+        close(); pagesChanged(); lowestSeen.clear();
+        toast(r.lists?.removed ? `Removed — taken off ${people(r.lists.removed)}'s list` : 'Removed'); done?.();
+      }
       catch (err) { e.target.disabled = false; toast(err.message); }
     };
   });
@@ -1975,6 +1999,7 @@ views.adminprices = async () => {
   let d;
   try { d = await api('/api/admin/price-reports'); } catch (e) { if (here()) fail(e); return; }
   if (!here()) return;
+  const gone = (r) => r.reason === 'gone' || r.check === 'gone' || r.product?.verifyStatus === 'gone';
   const card = (r) => {
     const p = r.product;
     const store = p ? RET[p.retailer] || p.retailer : '';
@@ -1983,14 +2008,16 @@ views.adminprices = async () => {
         <div class="small muted">${esc(r.reporter)} · ${ago(r.createdAt)} · <b>${esc(PR_LABEL[r.reason] || r.reason)}</b></div></div></div>
       <div class="pr-nums"><span>App showed <b class="num">${money(r.app)}</b>${r.appWas ? ` <s class="num muted">${money(r.appWas)}</s>` : ''}</span>${r.site ? `<span>Tester saw <b class="num">${money(r.site)}</b></span>` : ''}<span>Live check: <b>${esc(PR_CHECK[r.check] || r.check || '—')}</b>${r.checkPrice && ['ok', 'changed'].includes(r.check) ? ` <span class="num">${money(r.checkPrice)}</span>` : ''}</span>${p ? `<span>Now <b class="num">${money(p.effective)}</b>${p.was ? ` <s class="num muted">${money(p.was)}</s>` : ''}</span>` : ''}</div>
       ${r.note ? `<p class="small" style="margin:0 0 8px">“${esc(r.note)}”</p>` : ''}
-      ${r.status === 'open' ? `<div class="pr-fix">${p?.url ? `<a class="btn small light" href="${esc(p.url)}" target="_blank" rel="noopener">Shop page ↗</a>` : ''}
+      ${r.status === 'open' && gone(r) ? `<div class="notice warn" style="margin:0 0 8px"><b>${r.check === 'gone' || p?.verifyStatus === 'gone' ? `Confirmed: no longer on ${esc(store)}'s website.` : `Reported as no longer sold.`}</b> Open the shop page to check, then remove it from Fair Whack.</div>
+        <div class="pr-fix">${p?.url ? `<a class="btn small light" href="${esc(p.url)}" target="_blank" rel="noopener">Shop page ↗</a>` : ''}${p && !p.removed ? '<button class="btn small danger-solid" data-remove>Remove product</button>' : ''}<button class="btn small light" data-act="recheck">Check again</button><button class="btn small ghost" data-act="dismiss">Still sold</button></div>`
+      : r.status === 'open' ? `<div class="pr-fix">${p?.url ? `<a class="btn small light" href="${esc(p.url)}" target="_blank" rel="noopener">Shop page ↗</a>` : ''}
         <input data-price inputmode="decimal" placeholder="Price" aria-label="Right price" value="${r.site ? (r.site / 100).toFixed(2) : ''}"><input data-was inputmode="decimal" placeholder="Was price" aria-label="Was price">
         <button class="btn small" data-act="fix">Set price</button><button class="btn small light" data-act="recheck">Check again</button><button class="btn small ghost" data-act="dismiss">Price was right</button>${p && !p.removed ? '<button class="btn small danger" data-remove>Remove product</button>' : ''}</div>`
         : `<div class="row small muted" style="gap:8px"><span style="flex:1">${r.resolution === 'removed' ? '🗑 Product removed' : r.status === 'fixed' ? `✓ Fixed ${r.resolution === 'manual' ? 'by hand' : 'by live check'}${r.check === 'gone' ? ' — no longer on the website' : ''}` : 'Dismissed — price was right'} ${ago(r.resolvedAt)}</span>${p && !p.removed ? '<button class="btn small danger" data-remove>Remove product</button>' : ''}</div>`}
     </div>`;
   };
   app.innerHTML = `<a class="back" href="#/admin">‹ Admin</a><h1>Price reports</h1>
-    <p class="small muted">Testers said these prices don't match the shop's website. Each was live-checked when reported; these are the ones the check couldn't settle. A price you set stays until the next data run or live check reads the shop again.</p>
+    <p class="small muted">Prices testers said don't match the shop's website, and products Fair Whack's own checks found no longer sold. Each was live-checked; these are the ones waiting for you. A price you set stays until the next data run or live check reads the shop again.</p>
     <h2>To check <span class="small muted">${d.open.length}</span></h2>
     <div class="stack">${d.open.map(card).join('') || '<div class="empty">Nothing to check. 🎉</div>'}</div>
     ${d.recent.length ? `<h2>Done (last 14 days)</h2><div class="stack">${d.recent.map(card).join('')}</div>` : ''}
@@ -2002,7 +2029,7 @@ views.adminprices = async () => {
   }));
   app.querySelectorAll('[data-putback]').forEach((b) => (b.onclick = async () => {
     b.disabled = true;
-    try { await api(`/api/admin/product/${encodeURIComponent(b.dataset.putback)}/remove`, { method: 'POST', body: { undo: true } }); pagesChanged(); toast('Put back in the app'); views.adminprices(); }
+    try { const r = await api(`/api/admin/product/${encodeURIComponent(b.dataset.putback)}/remove`, { method: 'POST', body: { undo: true } }); pagesChanged(); toast(r.lists?.restored ? `Put back — returned to ${r.lists.restored} list${r.lists.restored === 1 ? '' : 's'}` : 'Put back in the app'); views.adminprices(); }
     catch (e) { b.disabled = false; toast(e.message); }
   }));
   app.querySelectorAll('[data-act]').forEach((b) => (b.onclick = async () => {
@@ -2388,6 +2415,7 @@ async function route() {
       [state.meta] = await Promise.all([api('/api/meta').catch(() => null), loadSaved().catch(() => {})]);
       applyStores(state.meta);
       if (!r.needsProfile) setTimeout(() => verifyList(), 1500); // opening the app: confirm My List prices
+      if (!r.needsProfile && r.listRemovals?.length) setTimeout(() => listRemovalsNotice(r.listRemovals), 800);
       if (!r.needsProfile) setTimeout(() => bdg().then((m) => m.start()).catch(() => {}), 2500); // daily check-in, new badges
     } catch { return; } // api() sends to login
   }

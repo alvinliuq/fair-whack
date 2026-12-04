@@ -12,7 +12,11 @@ let shopPrice = 4.5;
 let shopStatus = 200;
 const realFetch = globalThis.fetch;
 globalThis.fetch = async (url) => {
-  if (String(url).startsWith('https://shop.test/')) return new Response(shopStatus === 200 ? ld(shopPrice) : 'no', { status: shopStatus });
+  if (String(url).startsWith('https://shop.test/')) {
+    // 'gone': the shop sends the product page to its home page, as retailers do for delisted products.
+    if (shopStatus === 'gone') { const res = new Response('<html>home</html>', { status: 200 }); Object.defineProperty(res, 'url', { value: 'https://shop.test/' }); return res; }
+    return new Response(shopStatus === 200 ? ld(shopPrice) : 'no', { status: shopStatus });
+  }
   return realFetch(url);
 };
 
@@ -102,14 +106,21 @@ test('admin removes a product that is no longer sold: gone from search and lists
   const prod = await ann('/api/product/coles:2');
   assert.equal(prod.product.removed, true);
   assert.equal(prod.offers.length, 0, 'not offered anywhere');
-  const lists = await ann('/api/lists');
-  const it = lists.lists[0].items.find((i) => i.product.id === 'coles:2');
-  assert.equal(it.product.removed, true, 'still on My List, shown as no longer sold');
+  // Only sold at Coles: it leaves Ann's list, and she's told once on her next app open (5 Dec).
+  const onList = async () => (await ann('/api/lists')).lists[0].items.map((i) => i.product.id);
+  assert.deepEqual(await onList(), []);
+  const me = await ann('/api/me');
+  assert.equal(me.listRemovals.length, 1);
+  assert.equal(me.listRemovals[0].name, 'Rice'); assert.equal(me.listRemovals[0].retailer, 'coles');
+  await ann('/api/list-removals/seen', {});
+  assert.equal((await ann('/api/me')).listRemovals.length, 0, 'shown once');
   // A data run (upsert) must not bring it back.
   env.DB.raw.prepare("UPDATE retailer_product SET cur_price_cents = 310 WHERE id = 'coles:2'").run();
   assert.ok(env.DB.raw.prepare("SELECT removed_at FROM retailer_product WHERE id = 'coles:2'").get().removed_at);
-  await admin('/api/admin/product/coles:2/remove', { undo: true });
+  const back = await admin('/api/admin/product/coles:2/remove', { undo: true });
+  assert.equal(back.lists.restored, 1);
   assert.equal((await ann('/api/product/coles:2')).product.removed, false);
+  assert.deepEqual(await onList(), ['coles:2'], 'Put back returns it to her list');
   assert.equal((await admin('/api/admin/price-reports')).removed.length, 0);
 });
 
@@ -124,5 +135,53 @@ test('a removed product leaves the store page and cannot be added to a list or s
   assert.equal((await ann('/api/my-list/items', { product_id: 'coles:2' })).status, 400);
   assert.equal((await ann('/api/shares', { product_id: 'coles:2', to: ['x'] })).status, 400);
   assert.equal((await ann('/api/my-list/items', { product_id: 'coles:1' })).ok, true, 'other products still fine');
+  void env;
+});
+
+test('the same product still sold at another store: only that store\'s listing goes, lists keep it', async () => {
+  const { env, person } = setup();
+  env.DB.raw.prepare(`INSERT INTO retailer_product (id, retailer, retailer_product_id, name, category, cur_price_cents, cur_captured_at, canonical_product_id)
+      VALUES ('woolworths:9', 'woolworths', '9', 'Rice', 'Pantry', 320, ?, 'c1')`).run(new Date().toISOString());
+  env.DB.raw.prepare("UPDATE retailer_product SET canonical_product_id = 'c1' WHERE id = 'coles:2'").run();
+  const ann = await person('Ann'), bob = await person('Bob');
+  await ann('/api/my-list/items', { product_id: 'coles:2' });
+  await bob('/api/my-list/items', { product_id: 'coles:2' });
+  // Bob said Woolworths' rice is not the same product: for him, it is no longer sold anywhere.
+  const bobId = env.DB.raw.prepare("SELECT id FROM users WHERE name = 'Bob'").get().id;
+  env.DB.raw.prepare("INSERT INTO match_hidden (user_id, product_id, other_id, created_at) VALUES (?, 'coles:2', 'woolworths:9', ?)").run(bobId, new Date().toISOString());
+  const admin = await person('Boss', 'admin');
+  const pv = await admin('/api/admin/product/coles:2/remove-preview');
+  assert.deepEqual(pv.otherStores, ['woolworths']); assert.equal(pv.stay, 1); assert.equal(pv.leave, 1);
+  const r = await admin('/api/admin/product/coles:2/remove', {});
+  assert.deepEqual(r.lists, { removed: 1, kept: 1 });
+  assert.equal((await ann('/api/lists')).lists[0].items.length, 1, 'Ann keeps it (Woolworths still sells it)');
+  assert.equal((await ann('/api/me')).listRemovals.length, 0, 'and gets no notice');
+  assert.equal((await bob('/api/lists')).lists[0].items.length, 0);
+  assert.equal((await bob('/api/me')).listRemovals.length, 1);
+  // Later Woolworths stops selling it too: Ann's item (still pointing at the Coles listing) leaves her list then.
+  const r2 = await admin('/api/admin/product/woolworths:9/remove', {});
+  assert.equal(r2.lists.removed, 1);
+  assert.equal((await ann('/api/lists')).lists[0].items.length, 0);
+  assert.equal((await ann('/api/me')).listRemovals[0].retailer, 'coles', 'named by the store she added it from');
+});
+
+test('found gone by Fair Whack\'s own check, or reported gone: waits in Admin for the admin to remove', async () => {
+  const { env, person } = setup();
+  const ann = await person('Ann');
+  shopStatus = 'gone';
+  // A user report whose check finds it gone stays open (it is not closed automatically any more).
+  const r = await ann('/api/product/coles:2/price-report', { reason: 'gone' });
+  assert.equal(r.outcome, 'gone');
+  const admin = await person('Boss', 'admin');
+  let open = (await admin('/api/admin/price-reports')).open;
+  assert.equal(open.length, 1); assert.equal(open[0].check, 'gone'); assert.equal(open[0].auto, false);
+  // Fair Whack's own live check (opening My List) finding another product gone opens a report by itself.
+  await ann('/api/my-list/items', { product_id: 'coles:1' });
+  await ann('/api/my-list/verify', {});
+  open = (await admin('/api/admin/price-reports')).open;
+  const auto = open.find((x) => x.productId === 'coles:1');
+  assert.ok(auto, 'own check opened a report');
+  assert.equal(auto.auto, true); assert.equal(auto.reporter, 'Fair Whack check'); assert.equal(auto.reason, 'gone');
+  shopStatus = 200;
   void env;
 });
