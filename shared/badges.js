@@ -120,46 +120,62 @@ export function registerBadgeRoutes(d) {
   const all = async (env, sql, ...args) => (await env.DB.prepare(sql).bind(...args).all()).results || [];
   const one = async (env, sql, ...args) => (await env.DB.prepare(sql).bind(...args).first()) || {};
 
-  /** Every number the badges look at, for one person. */
-  async function stats(env, user) {
-    const id = user.id;
-    const items = await all(env, `SELECT li.created_at, li.alert_mode, li.category AS picked, rp.retailer, rp.category, rp.name
-        FROM list_items li JOIN lists l ON l.id = li.list_id LEFT JOIN retailer_product rp ON rp.id = li.product_id WHERE l.user_id = ?`, id);
+  /** Every query the badge page needs, sent to the database in ONE round trip (8 Dec speed-up: was ~20 one after another). */
+  const READS = [
+    ['items', `SELECT li.created_at, li.alert_mode, li.category AS picked, rp.retailer, rp.category, rp.name
+        FROM list_items li JOIN lists l ON l.id = li.list_id LEFT JOIN retailer_product rp ON rp.id = li.product_id WHERE l.user_id = ?1`],
+    ['events', 'SELECT kind, COUNT(*) AS n FROM user_events WHERE user_id = ?1 GROUP BY kind'],
+    ['days', 'SELECT day FROM user_checkins WHERE user_id = ?1'],
+    ['pushes', `SELECT DISTINCT pl.product_id, pl.sent_at FROM push_log pl
+        JOIN list_items li ON li.product_id = pl.product_id AND li.alert_mode = 'target' JOIN lists l ON l.id = li.list_id AND l.user_id = pl.user_id
+        WHERE pl.user_id = ?1`],
+    ['counts', `SELECT
+        (SELECT COUNT(*) FROM shares WHERE from_user = ?1 AND seen_at IS NOT NULL)
+          + (SELECT COUNT(*) FROM share_link_views WHERE owner_id = ?1 AND user_id != owner_id) AS shareOpens,
+        (SELECT COUNT(DISTINCT from_user || '|' || COALESCE(product_id, '')) FROM chat_messages WHERE to_user = ?1 AND kind = 'added')
+          + (SELECT COALESCE(SUM(friend_adds), 0) FROM share_links WHERE user_id = ?1) AS friendAdds,
+        (SELECT COUNT(*) FROM chat_messages m JOIN friendships f
+            ON f.pair = CASE WHEN m.to_user < m.contact_id THEN m.to_user || '|' || m.contact_id ELSE m.contact_id || '|' || m.to_user END
+            AND f.status = 'accepted'
+          WHERE m.from_user = ?1 AND m.kind = 'contact' AND m.contact_id IS NOT NULL) AS matchmaker,
+        (SELECT COUNT(*) FROM chat_groups g WHERE g.created_by = ?1 AND
+          (SELECT COUNT(DISTINCT m.from_user) FROM chat_messages m WHERE m.pair = 'g:' || g.id AND m.kind IN ('text', 'product') AND m.deleted_at IS NULL) >= 3) AS groupGaffer,
+        (SELECT COUNT(*) FROM price_reports WHERE user_id = ?1 AND status = 'fixed') AS priceFixes,
+        (SELECT COUNT(*) FROM match_candidate WHERE reported_by = ?1 AND status = 'rejected') AS notSame,
+        (SELECT COALESCE(SUM(pts), 0) FROM points_ledger WHERE user_id = ?1) AS points`],
+    ['invited', 'SELECT created_at, last_active_at FROM users WHERE referred_by = ?1'],
+    ['unlocked', 'SELECT badge_id, tier, unlocked_at, seen_at FROM badge_unlocks WHERE user_id = ?1'],
+    ['prefs', 'SELECT badge_id, vis, pinned_at FROM badge_prefs WHERE user_id = ?1'],
+    ['ledger', "SELECT ref FROM points_ledger WHERE user_id = ?1 AND kind IN ('streak7', 'week')"],
+  ];
+
+  async function readAll(env, id) {
+    const res = await env.DB.batch(READS.map(([, sql]) => env.DB.prepare(sql).bind(id)));
+    const out = {};
+    READS.forEach(([k], i) => { out[k] = res[i]?.results || []; });
+    return out;
+  }
+
+  /** Every number the badges look at, for one person, from the rows readAll() fetched. */
+  function stats(user, r) {
+    const items = r.items;
+    const c = r.counts[0] || {};
     const dayAgo = Date.now() - 24 * 3600000;
-    const cats = new Set(items.map((r) => listCatOf(r.picked, r.category)).filter((c) => c && c !== 'Other'));
-    const stores = new Set(items.map((r) => r.retailer));
-    const has = (list) => list.some((s) => stores.has(s));
-    const events = new Map();
-    for (const r of await all(env, 'SELECT kind, COUNT(*) AS n FROM user_events WHERE user_id = ? GROUP BY kind', id)) events.set(r.kind, r.n);
-    const days = (await all(env, 'SELECT day FROM user_checkins WHERE user_id = ?', id)).map((r) => r.day);
+    const cats = new Set(items.map((x) => listCatOf(x.picked, x.category)).filter((x) => x && x !== 'Other'));
+    const stores = new Set(items.map((x) => x.retailer));
+    const has = (list) => list.some((x) => stores.has(x));
+    const events = new Map(r.events.map((e) => [e.kind, e.n]));
+    const days = r.days.map((x) => x.day);
     const st = streaks(days);
     const daySet = new Set(days.map(dayNum));
     // Patience Pays: an alert for a target-price item went out, and the app was opened within 2 days of it.
-    const targetPushes = await all(env, `SELECT DISTINCT pl.product_id, pl.sent_at FROM push_log pl
-        JOIN list_items li ON li.product_id = pl.product_id AND li.alert_mode = 'target' JOIN lists l ON l.id = li.list_id AND l.user_id = pl.user_id
-        WHERE pl.user_id = ?`, id).catch(() => []);
-    const patience = targetPushes.filter((p) => { const n = dayNum(melDay(p.sent_at)); return daySet.has(n) || daySet.has(n + 1) || daySet.has(n + 2); }).length;
-    const shareOpens = (await one(env, 'SELECT COUNT(*) AS n FROM shares WHERE from_user = ? AND seen_at IS NOT NULL', id)).n
-      + (await one(env, 'SELECT COUNT(*) AS n FROM share_link_views WHERE owner_id = ? AND user_id != owner_id', id)).n;
-    const invited = await all(env, 'SELECT created_at, last_active_at FROM users WHERE referred_by = ?', id);
-    const invites = invited.filter((u) => u.last_active_at && Date.parse(u.last_active_at) - Date.parse(u.created_at) >= 7 * 86400000).length;
-    const friendAdds = (await one(env, "SELECT COUNT(DISTINCT from_user || '|' || COALESCE(product_id, '')) AS n FROM chat_messages WHERE to_user = ? AND kind = 'added'", id)).n
-      + ((await one(env, 'SELECT COALESCE(SUM(friend_adds), 0) AS n FROM share_links WHERE user_id = ?', id)).n || 0);
-    const contacts = await all(env, "SELECT DISTINCT to_user, contact_id FROM chat_messages WHERE from_user = ? AND kind = 'contact' AND contact_id IS NOT NULL", id);
-    let matchmaker = 0;
-    for (const c of contacts) {
-      const pair = c.to_user < c.contact_id ? `${c.to_user}|${c.contact_id}` : `${c.contact_id}|${c.to_user}`;
-      if ((await one(env, "SELECT 1 AS ok FROM friendships WHERE pair = ? AND status = 'accepted'", pair)).ok) { matchmaker = 1; break; }
-    }
-    const groupGaffer = (await one(env, `SELECT COUNT(*) AS n FROM chat_groups g WHERE g.created_by = ? AND
-        (SELECT COUNT(DISTINCT m.from_user) FROM chat_messages m WHERE m.pair = 'g:' || g.id AND m.kind IN ('text', 'product') AND m.deleted_at IS NULL) >= 3`, id)).n;
-    const priceFixes = (await one(env, "SELECT COUNT(*) AS n FROM price_reports WHERE user_id = ? AND status = 'fixed'", id)).n;
-    const notSame = (await one(env, "SELECT COUNT(*) AS n FROM match_candidate WHERE reported_by = ? AND status = 'rejected'", id)).n;
+    const patience = r.pushes.filter((p) => { const n = dayNum(melDay(p.sent_at)); return daySet.has(n) || daySet.has(n + 1) || daySet.has(n + 2); }).length;
+    const invites = r.invited.filter((u) => u.last_active_at && Date.parse(u.last_active_at) - Date.parse(u.created_at) >= 7 * 86400000).length;
     return {
       always: 1,
       itemsAny: items.length,
-      items: items.filter((r) => Date.parse(r.created_at) <= dayAgo).length, // held for a day: adding and removing doesn't count
-      alertSet: items.some((r) => r.alert_mode && r.alert_mode !== 'off') ? 1 : 0,
+      items: items.filter((x) => Date.parse(x.created_at) <= dayAgo).length, // held for a day: adding and removing doesn't count
+      alertSet: items.some((x) => x.alert_mode && x.alert_mode !== 'off') ? 1 : 0,
       categories: cats.size,
       pwa: events.has('pwa') ? 1 : 0,
       profile80: events.has('profile80') ? 1 : 0,
@@ -168,23 +184,27 @@ export function registerBadgeRoutes(d) {
       bills: events.has('bills') ? 1 : 0,
       bestWeeks: st.bestWeeks,
       patience,
-      shareOpens, invites, friendAdds, matchmaker, groupGaffer: groupGaffer ? 1 : 0, priceFixes, notSame,
+      shareOpens: c.shareOpens || 0, invites, friendAdds: c.friendAdds || 0,
+      matchmaker: c.matchmaker ? 1 : 0, groupGaffer: c.groupGaffer ? 1 : 0, priceFixes: c.priceFixes || 0, notSame: c.notSame || 0,
       founding: user.created_at && user.created_at < FOUNDING_UNTIL ? 1 : 0,
-      nightOwl: items.some((r) => { const h = melHour(r.created_at); return h >= 23 || h < 3; }) ? 1 : 0,
-      sausage: stores.has('bunnings') && items.some((r) => GROCERY_STORES.includes(r.retailer) && /sausage|snag/i.test(r.name || '')) ? 1 : 0,
-      pets: items.filter((r) => PET_STORES.includes(r.retailer) || listCatOf(r.picked, r.category) === 'Pets').length >= 10 ? 1 : 0,
+      nightOwl: items.some((x) => { const h = melHour(x.created_at); return h >= 23 || h < 3; }) ? 1 : 0,
+      sausage: stores.has('bunnings') && items.some((x) => GROCERY_STORES.includes(x.retailer) && /sausage|snag/i.test(x.name || '')) ? 1 : 0,
+      pets: items.filter((x) => PET_STORES.includes(x.retailer) || listCatOf(x.picked, x.category) === 'Pets').length >= 10 ? 1 : 0,
       fullHouse: has(GROCERY_STORES) && has(ELECTRONICS_STORES) && has(PET_STORES) && stores.has('bunnings') ? 1 : 0,
       _streak: st,
     };
   }
 
-  /** Works out every badge, saves new unlocks and points, and returns the person's badge state. */
+  /** Works out every badge, saves new unlocks and points (one more round trip, only when something is new). */
   async function sync(env, user) {
-    const s = await stats(env, user);
-    const unlocked = await all(env, 'SELECT badge_id, tier, unlocked_at, seen_at FROM badge_unlocks WHERE user_id = ?', user.id);
+    const r = await readAll(env, user.id);
+    const s = stats(user, r);
+    const unlocked = r.unlocked;
     const have = new Set(unlocked.map((u) => `${u.badge_id}:${u.tier}`));
+    const awarded = new Set(r.ledger.map((x) => x.ref));
     const now = nowIso();
     const writes = [];
+    let points = (r.counts[0] || {}).points || 0;
     for (const b of BADGES) {
       if (b.soon || !b.metric) continue;
       const t = tierFor(b, s[b.metric] || 0);
@@ -194,16 +214,18 @@ export function registerBadgeRoutes(d) {
         have.add(`${b.id}:${tier}`);
         unlocked.push({ badge_id: b.id, tier, unlocked_at: now, seen_at: null });
         const pts = b.kind === 'tier' ? TIER_POINTS[tier] : KIND_POINTS[b.kind];
+        points += pts;
         writes.push(env.DB.prepare('INSERT OR IGNORE INTO badge_unlocks (user_id, badge_id, tier, unlocked_at) VALUES (?, ?, ?, ?)').bind(user.id, b.id, tier, now));
         writes.push(env.DB.prepare('INSERT OR IGNORE INTO points_ledger (user_id, ref, pts, kind, created_at) VALUES (?, ?, ?, ?, ?)').bind(user.id, `badge:${b.id}:${tier}`, pts, 'badge', now));
       }
     }
     for (const a of s._streak.awards) {
+      if (awarded.has(a.ref)) continue;
+      points += a.pts;
       writes.push(env.DB.prepare('INSERT OR IGNORE INTO points_ledger (user_id, ref, pts, kind, created_at) VALUES (?, ?, ?, ?, ?)').bind(user.id, a.ref, a.pts, a.kind, now));
     }
     if (writes.length) await env.DB.batch(writes);
-    const prefs = new Map((await all(env, 'SELECT badge_id, vis, pinned_at FROM badge_prefs WHERE user_id = ?', user.id)).map((p) => [p.badge_id, p]));
-    const points = (await one(env, 'SELECT COALESCE(SUM(pts), 0) AS n FROM points_ledger WHERE user_id = ?', user.id)).n || 0;
+    const prefs = new Map(r.prefs.map((p) => [p.badge_id, p]));
     return { s, unlocked, prefs, points };
   }
 

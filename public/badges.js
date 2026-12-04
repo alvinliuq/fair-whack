@@ -83,13 +83,23 @@ const tierLabel = (b) => (b.soon ? b.soon : b.lit ? (b.tierName || (b.kind === '
 const progressOf = (b) => (b.next && b.value != null ? Math.min(1, b.value / b.next.at) : b.lit ? 1 : 0);
 
 // ---------- data ----------
+// The last badge state is kept on the phone, so badge screens draw at once and refresh behind (4 Dec speed-up).
 let cache = null, cacheAt = 0;
+const storeKey = () => `fw.badges.${ctx.state.me?.id}`;
+export function stored() {
+  if (cache) return cache;
+  try { const x = JSON.parse(localStorage.getItem(storeKey()) || 'null'); if (x?.badges) return x; } catch {}
+  return null;
+}
+const remember = (d) => {
+  cache = d; cacheAt = Date.now();
+  try { localStorage.setItem(storeKey(), JSON.stringify({ ...d, fresh: [] })); } catch {}
+  return d;
+};
 export async function data(fresh) {
   if (!fresh && cache && Date.now() - cacheAt < 30000) return cache;
-  cache = await ctx.api('/api/badges'); cacheAt = Date.now();
-  return cache;
+  return remember(await ctx.api('/api/badges'));
 }
-const remember = (d) => { cache = d; cacheAt = Date.now(); return d; };
 
 // ---------- daily check-in, app events, unlock pop-ups ----------
 const today = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Australia/Melbourne' });
@@ -170,11 +180,12 @@ function popup(b, f, multi, done) {
 }
 
 // ---------- Me menu card and More page card ----------
-export async function meCard(el) {
+export async function meCard(el, d0) {
   if (!el) return;
   const { esc } = ctx;
+  if (!d0) { const st = stored(); if (st) meCard(el, st); }
   try {
-    const d = await data();
+    const d = d0 || await data();
     const show = d.showcase.map((id) => d.badges.find((b) => b.id === id)).filter(Boolean);
     const lv = d.level;
     const pct = lv.nextAt ? Math.round(((lv.points - lv.from) / (lv.nextAt - lv.from)) * 100) : 100;
@@ -183,20 +194,21 @@ export async function meCard(el) {
       <div class="bd-show">${show.map((b) => `<span class="bd-mini">${glyph(b, 50)}<span>${esc(b.name)}</span></span>`).join('')}${d.litCount > show.length ? `<span class="bd-more">+${d.litCount - show.length}</span>` : ''}</div>
       <div class="bd-row small"><b class="bd-lv">${esc(member(lv))} · ${lv.points.toLocaleString('en-AU')} pts</b><span class="muted">${lv.nextAt ? `${(lv.nextAt - lv.points).toLocaleString('en-AU')} pts to ${esc(lv.next)}` : 'Top level'}</span></div>
       <div class="pbar"><i style="width:${pct}%"></i></div></a>`;
-  } catch { el.innerHTML = ''; }
+  } catch { if (!stored()) el.innerHTML = ''; }
 }
 
-export async function moreCard(el) {
+export async function moreCard(el, d0) {
   if (!el) return;
   const { esc } = ctx;
+  if (!d0) { const st = stored(); if (st) moreCard(el, st); }
   try {
-    const d = await data();
+    const d = d0 || await data();
     const n = nearest(d.badges, 1)[0];
     el.innerHTML = `<a class="card bd-morecard" href="#/badges">
       ${n ? `<div class="bd-near">${glyph(n, 52)}<div><span class="bd-kick">Next up</span><b>${esc(n.name)}${n.next ? ` · ${esc(n.next.name)}` : ''}</b>
         <div class="pbar"><i style="width:${Math.round(progressOf(n) * 100)}%"></i></div><span class="small muted">${esc(hint(n))}</span></div></div>` : ''}
       <div class="bd-row small bd-foot"><span><b>${d.litCount}</b> of ${d.total} unlocked · ${esc(member(d.level))}</span><span class="bd-all">All badges ›</span></div></a>`;
-  } catch { el.innerHTML = ''; }
+  } catch { if (!stored()) el.innerHTML = ''; }
 }
 
 /** Closest to unlocking: badges with a next level and some progress, then the rest. */
@@ -212,10 +224,20 @@ function hint(b) {
 // ---------- My badges page ----------
 export async function wallPage() {
   const { app, esc } = ctx;
-  app.innerHTML = '<h1>My badges</h1><p class="muted">Loading…</p>';
+  const page = location.hash;
+  const st = stored();
+  if (st) drawWall(st); else app.innerHTML = '<h1>My badges</h1><p class="muted">Loading…</p>';
   let d;
-  try { d = await data(true); } catch (e) { app.innerHTML = `<h1>My badges</h1><p class="muted">${esc(e.message)}</p>`; return; }
+  try { d = await data(true); } catch (e) { if (!st) app.innerHTML = `<h1>My badges</h1><p class="muted">${esc(e.message)}</p>`; return; }
+  if (location.hash !== page) return; // moved on meanwhile
+  const y = scrollY;
+  drawWall(d);
+  if (st) scrollTo(0, y);
   showFresh(d);
+}
+
+function drawWall(d) {
+  const { app, esc } = ctx;
   const lv = d.level;
   const pct = lv.nextAt ? Math.round(((lv.points - lv.from) / (lv.nextAt - lv.from)) * 100) : 100;
   const ring = Math.round((d.litCount / d.total) * 100);

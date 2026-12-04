@@ -1906,7 +1906,7 @@ views.more = async () => (await prof()).more();
 // Badges, points and check-ins (4 Dec, public/badges.js): Me menu card, My badges page, unlock pop-ups.
 let bdgMod;
 async function bdg() {
-  if (!bdgMod) { bdgMod = await import('/badges.js?v=1'); bdgMod.init({ api, esc, toast, app, state, sheet }); }
+  if (!bdgMod) { bdgMod = await import('/badges.js?v=2'); bdgMod.init({ api, esc, toast, app, state, sheet }); }
   return bdgMod;
 }
 const badgeEvent = (kind) => { bdg().then((m) => m.event(kind)).catch(() => {}); };
