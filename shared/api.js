@@ -109,7 +109,7 @@ const COLS = `id, retailer, name, brand, size_text, size_value, size_unit, uses_
   canonical_product_id, family_id, comparable_group_id, cur_price_cents, cur_was_cents, cur_unit_cents, cur_unit_basis,
   cur_retailer_unit_text, cur_is_special, cur_promo_type, cur_promo_text, cur_multibuy_qty, cur_multibuy_cents,
   cur_in_stock, cur_source, cur_captured_at, special_since, low12_cents, median12_cents, history_weeks, discount_flag, price_flag, cat1, cat2, first_seen_at,
-  verified_at, verify_status`;
+  verified_at, verify_status, removed_at`;
 
 function pub(p) {
   if (!p) return null;
@@ -153,6 +153,7 @@ function pub(p) {
     anomaly: p.price_flag === 'anomaly',
     verifiedAt: p.verified_at || null,
     verifyStatus: p.verify_status || null,
+    removed: !!p.removed_at,
     // Read in the last 24 hours (weekly run or live check) and still on the store's website.
     trusted: p.verify_status !== 'gone' && !!p.cur_captured_at && Date.now() - Date.parse(p.cur_captured_at) < 24 * 3600000,
   };
@@ -211,7 +212,8 @@ route('POST', '/api/login', async ({ env, request }) => {
 
 route('POST', '/api/logout', async ({ request }) => json({ ok: true }, 200, { 'Set-Cookie': cookieHeader('', 0, request) }), { public: true });
 
-const ACT = `retailer IN (${ACTIVE_RETAILERS.map((r) => `'${r}'`).join(',')})`;
+// Active store and not removed by an admin (4 Dec). Always used on a single, unaliased retailer_product.
+const ACT = `retailer IN (${ACTIVE_RETAILERS.map((r) => `'${r}'`).join(',')}) AND removed_at IS NULL`;
 const isActive = (r) => ACTIVE_RETAILERS.includes(r);
 const AGE_RANGES = ['18-24', '25-34', '35-44', '45-54', '55-64', '65+'];
 const GENDERS = ['male', 'female', 'other'];
@@ -429,7 +431,7 @@ route('GET', '/api/categories', async ({ env, url, user }) => {
 /** WHERE for a store filter (Browse → a store): which products the filter shows. */
 const HALF = "(cur_promo_type = 'half_price' OR (cur_was_cents > 0 AND cur_price_cents * 2 <= cur_was_cents + 2))";
 async function filterWhere(env, scope, user) {
-  const where = ['cur_price_cents IS NOT NULL'], binds = [];
+  const where = ['cur_price_cents IS NOT NULL', 'removed_at IS NULL'], binds = [];
   let nw = null;
   if (scope === 'special' || scope === 'half') { where.push('cur_is_special = 1', 'cur_captured_at >= ?'); binds.push(freshCut()); }
   if (scope === 'half') where.push(HALF);
@@ -574,7 +576,7 @@ route('GET', '/api/top20', async ({ env, user }) => {
     const ranked = rankTop(adds, forFamilies ? [...similarUsers, user.id] : null);
     for (const r of ranked) r.id = pickId(r.id);
     const ids = ranked.map((r) => r.id);
-    const prods = new Map((await selectIn(env, `SELECT ${COLS} FROM retailer_product WHERE id IN`, ids)).filter((p) => isActive(p.retailer) && p.cur_price_cents != null).map((p) => [p.id, p]));
+    const prods = new Map((await selectIn(env, `SELECT ${COLS} FROM retailer_product WHERE id IN`, ids)).filter((p) => isActive(p.retailer) && !p.removed_at && p.cur_price_cents != null).map((p) => [p.id, p]));
     const items = [];
     const perGroup = new Map();
     for (const r of ranked) {
@@ -1213,8 +1215,9 @@ route('GET', '/api/lists', async ({ env, user }) => {
 
 async function addItem(env, user, listId, b) {
   const { product_id, alert_mode = 'any', target_cents = null } = b;
-  const p = await env.DB.prepare('SELECT id FROM retailer_product WHERE id = ?').bind(product_id).first();
+  const p = await env.DB.prepare('SELECT id, removed_at FROM retailer_product WHERE id = ?').bind(product_id).first();
   if (!p) throw new HttpError(404, 'Product not found');
+  if (p.removed_at) throw new HttpError(400, 'This product is no longer sold');
   const mode = ALERT_MODES.includes(alert_mode) ? alert_mode : 'any';
   const category = await cleanCategory(env, user.id, b.category);
   const existed = await env.DB.prepare('SELECT 1 FROM list_items WHERE list_id = ? AND product_id = ?').bind(listId, product_id).first();
@@ -1453,7 +1456,9 @@ route('GET', '/api/admin/price-reports', async ({ env }) => {
   const out = rows.map((r) => ({ id: r.id, productId: r.product_id, product: prods.get(r.product_id) || null, reporter: r.reporter || '(removed)', reason: r.reason,
     site: r.site_cents, note: r.note, app: r.app_cents, appWas: r.app_was_cents, check: r.check_status, checkPrice: r.check_cents,
     status: r.status, resolution: r.resolution, createdAt: r.created_at, resolvedAt: r.resolved_at }));
-  return json({ open: out.filter((r) => r.status === 'open'), recent: out.filter((r) => r.status !== 'open').slice(0, 40) });
+  const removed = (await env.DB.prepare(`SELECT ${COLS}, removed_by FROM retailer_product WHERE removed_at IS NOT NULL ORDER BY removed_at DESC LIMIT 50`).all().catch(() => ({ results: [] }))).results
+    .map((p) => ({ ...pub(p), removedAt: p.removed_at }));
+  return json({ open: out.filter((r) => r.status === 'open'), recent: out.filter((r) => r.status !== 'open').slice(0, 40), removed });
 }, { admin: true });
 
 /** action = fix (price, was?): set the price by hand · recheck: live-check again · dismiss: the price was right. */
@@ -1485,6 +1490,26 @@ route('POST', '/api/admin/price-reports/:id', async ({ env, user, params, reques
     return json({ ok: true, check: c.status, price: c.price });
   }
   throw new HttpError(400, 'Unknown action');
+}, { admin: true });
+
+/** Admin: remove a product that is no longer sold (undo = put it back). Closes its open price reports. */
+route('POST', '/api/admin/product/:id/remove', async ({ env, user, params, request }) => {
+  const p = await env.DB.prepare('SELECT id, removed_at FROM retailer_product WHERE id = ?').bind(params.id).first();
+  if (!p) throw new HttpError(404, 'Product not found');
+  const b = await body(request).catch(() => ({}));
+  const at = nowIso();
+  if (b.undo) {
+    // verify_status cleared so the next list open or report reads the shop again.
+    await env.DB.prepare('UPDATE retailer_product SET removed_at = NULL, removed_by = NULL, verify_status = NULL, verified_at = NULL WHERE id = ?').bind(p.id).run();
+  } else {
+    await env.DB.batch([
+      env.DB.prepare(`UPDATE retailer_product SET removed_at = ?, removed_by = ?, verify_status = 'gone', verified_at = ?, cur_in_stock = 0,
+          cur_is_special = 0, special_since = NULL WHERE id = ?`).bind(at, user.id, at, p.id),
+      env.DB.prepare("UPDATE price_reports SET status = 'fixed', resolution = 'removed', resolved_at = ?, resolved_by = ? WHERE product_id = ? AND status = 'open'").bind(at, user.id, p.id),
+    ]);
+  }
+  await clearCache(env);
+  return json({ ok: true, removed: !b.undo });
 }, { admin: true });
 
 // Older app versions still send the list id; it is always the person's one list now.
@@ -1582,7 +1607,7 @@ route('GET', '/api/digest', async ({ env, user }) => {
   const cut = freshCut();
   // Specials that a live check could not confirm, or whose product was taken down, are not shown as deals.
   const dayAgo = new Date(Date.now() - TRUST_MS).toISOString();
-  const onSpecial = [...offers.values()].filter((o) => o.cur_is_special === 1 && o.cur_captured_at >= cut && isActive(o.retailer)
+  const onSpecial = [...offers.values()].filter((o) => o.cur_is_special === 1 && o.cur_captured_at >= cut && isActive(o.retailer) && !o.removed_at
     && o.verify_status !== 'gone' && !(o.verify_status === 'failed' && o.cur_captured_at < dayAgo));
   const best = new Map();
   const byStore = new Map(); // one entry per list item and store, so Home can show one store or both
@@ -1835,6 +1860,7 @@ route('POST', '/api/shares', async ({ env, user, request }) => {
   const note = String(b.note || '').trim().slice(0, 200) || null;
   const p = await env.DB.prepare(`SELECT ${COLS} FROM retailer_product WHERE id = ?`).bind(String(b.product_id || '')).first();
   if (!p) throw new HttpError(404, 'Product not found');
+  if (p.removed_at) throw new HttpError(400, 'This product is no longer sold');
   if (!to.length) throw new HttpError(400, 'Choose at least one friend');
   const me = await ensureSocial(env, user);
   const ok = (await env.DB.prepare(`SELECT a, b FROM friendships WHERE status = 'accepted' AND (a = ? OR b = ?)`).bind(me.id, me.id).all()).results.map((r) => otherOf(r, me.id));

@@ -42,6 +42,7 @@ export async function planAlerts(db, now = new Date(), { summary = true } = {}) 
       JOIN retailer_product p ON p.id = li.product_id
       JOIN retailer_product o ON (o.id = p.id OR (p.canonical_product_id IS NOT NULL AND o.canonical_product_id = p.canonical_product_id))
      WHERE o.retailer IN (${RETAILER_IDS.map((r) => `'${r}'`).join(',')})
+       AND o.removed_at IS NULL
        AND o.cur_is_special = 1
        AND o.cur_captured_at >= ?`, [fresh]);
 

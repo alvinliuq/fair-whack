@@ -110,7 +110,7 @@ export function registerBrandRoutes(d) {
     const base = await selectIn(env, `SELECT ${COLS} FROM retailer_product WHERE id IN`, ids);
     const canons = [...new Set(base.map((p) => p.canonical_product_id).filter(Boolean))];
     const twins = await selectIn(env, `SELECT ${COLS} FROM retailer_product WHERE canonical_product_id IN`, canons);
-    const all = new Map([...base, ...twins].filter((p) => isActive(p.retailer) && p.cur_price_cents != null).map((p) => [p.id, p]));
+    const all = new Map([...base, ...twins].filter((p) => isActive(p.retailer) && !p.removed_at && p.cur_price_cents != null).map((p) => [p.id, p]));
     return rows.map((r) => {
       const own = parse(r.compare_ids, []);
       const canonsOf = new Set(own.map((id) => all.get(id)?.canonical_product_id).filter(Boolean));

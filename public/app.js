@@ -131,7 +131,7 @@ function whereToBuy(p, offers) {
   const row = (o) => {
     const cur = o.id === p.id;
     const save = saveC(o) ? SAVE(o) : '';
-    const unsure = o.trusted === false ? `<span class="unsure">Not confirmed · ${o.verifyStatus === 'gone' ? 'taken off the store\'s website' : `checked ${ago(o.checkedAt)}`}</span>` : '';
+    const unsure = o.trusted === false ? `<span class="unsure">Not confirmed · ${o.removed ? 'no longer sold' : o.verifyStatus === 'gone' ? 'taken off the store\'s website' : `checked ${ago(o.checkedAt)}`}</span>` : '';
     const info = `<span class="ret ${o.retailer}">${RET[o.retailer]}</span>${cur && rows.length > 1 ? '<span class="wtb-here">This item</span>' : ''}${save || unsure ? `<span class="wtb-note">${save}${unsure}</span>` : ''}`;
     return `<div class="wtb-row ${cur ? 'cur' : ''}">
       ${cur ? `<div class="wtb-l">${info}</div>` : `<a class="wtb-l" href="#/p/${encodeURIComponent(o.id)}" aria-label="${RET[o.retailer]}: see this product in Fair Whack">${info}</a>`}
@@ -182,7 +182,7 @@ const LP = '<span class="lp" hidden>Lowest</span>';
 /** A store's price row. lp: mark the cheapest later with a "Lowest" pill (product page) instead of "Cheapest". */
 function offerRow(o, best, lp = false) {
   const save = saveC(o) ? SAVE(o) : (o.saving ? `<span class="save-line num">Save ${money(o.saving)}</span>` : '');
-  const unsure = o.trusted === false ? `<span class="unsure">Not confirmed · ${o.verifyStatus === 'gone' ? 'taken off the store\'s website' : `checked ${ago(o.checkedAt)}`}</span>` : '';
+  const unsure = o.trusted === false ? `<span class="unsure">Not confirmed · ${o.removed ? 'no longer sold' : o.verifyStatus === 'gone' ? 'taken off the store\'s website' : `checked ${ago(o.checkedAt)}`}</span>` : '';
   return `<a class="offer ${best && !lp ? 'best' : ''}" href="#/p/${encodeURIComponent(o.id)}">
     <div class="l"><span class="ret ${o.retailer}">${RET[o.retailer]}</span>${badges(o)}${best && !lp ? '<span class="tag-best">Cheapest</span>' : ''}</div>
     <div class="p num"${lp ? ` data-cents="${o.effective ?? ''}"${o.trusted === false ? ' data-unsure' : ''}` : ''}>${money(o.effective)}${lp ? LP : ''}</div>
@@ -1105,8 +1105,9 @@ views.product = async (q, id) => {
         <div class="fact"><b class="num" data-cents="${p.effective ?? ''}" data-self${p.trusted === false ? ' data-unsure' : ''}>${money(p.effective)}${LP}</b><span>${p.was ? `<s class="was num">${money(p.was)}</s>` : 'Current price'}${p.multibuy ? ` · ${esc(p.promoText)}` : ''}</span>${SAVE(p)}</div>
         ${secondFact(p)}
       </div>
+      ${p.removed ? `<div class="notice warn" style="margin:10px 0"><b>No longer sold.</b> This product has been taken off ${esc(RET[p.retailer])}'s range and removed from Fair Whack.</div>` : ''}
       <p class="small ${p.trusted === false ? 'unsure-line' : 'muted'}" id="pchk">${p.verifyStatus === 'gone' ? `<b>No longer on ${RET[p.retailer]}'s website.</b>` : p.trusted === false ? `Not confirmed with ${RET[p.retailer]} since ${ago(p.checkedAt)} — this price may be out of date. Checking now…` : `✓ Checked ${ago(p.checkedAt)}.`} ${p.anomaly ? '<b>Unusual price change, being checked.</b>' : ''}</p>
-      <button type="button" class="pr-link" id="preport"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 21V4h9l1 2h5v10h-7l-1-2H7v7z"/></svg>Price not right? Report it</button>
+      <button type="button" class="pr-link" id="preport"${p.removed ? ' hidden' : ''}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 21V4h9l1 2h5v10h-7l-1-2H7v7z"/></svg>Price not right? Report it</button>
       <div class="pactions"><button type="button" class="btn pa-main ${on ? 'on' : ''}" id="watch" data-pid="${esc(p.id)}" aria-pressed="${on}">${watchInner(on)}</button><button type="button" class="pa-share" id="share" aria-label="Share this deal">${SVG_SHARE}<span>Share</span></button></div>
       ${whereToBuy(p, d.offers)}
       <h2>Price history</h2>${priceHistory(d)}
@@ -1114,7 +1115,16 @@ views.product = async (q, id) => {
       ${d.sizes.length ? `<h2>Other sizes</h2><div class="group">${d.sizes.map((o) => `<a class="offer" href="#/p/${encodeURIComponent(o.id)}"><div class="l"><span class="ret ${o.retailer}">${RET[o.retailer]}</span><span class="small">${esc(o.size || o.name)}</span></div><div class="p num">${money(o.effective)}</div><div></div><div class="u num">${esc(unitText(o))}</div></a>`).join('')}</div>` : ''}
       ${d.similar.length ? `<h2>Similar items, by unit price</h2><div class="grid">${d.similar.slice(0, 6).map(tile).join('')}</div>` : ''}
       ${state.me?.isAdmin ? '<div id="admincat"></div>' : ''}`;
-    if (state.me?.isAdmin) adminCategory(p, $('#admincat'));
+    if (state.me?.isAdmin) {
+      adminCategory(p, $('#admincat'));
+      const ar = document.createElement('div');
+      ar.innerHTML = p.removed ? '<button class="btn light block" id="aput" style="margin-top:10px">Put back in the app <span class="small muted">(admin)</span></button>'
+        : '<button class="btn block report-btn" id="arm">Remove product — no longer sold <span class="small">(admin)</span></button>';
+      $('#admincat').after(ar);
+      const reload = () => { pagesChanged(); lowestSeen.clear(); views.product(q, id); };
+      if ($('#arm')) $('#arm').onclick = () => removeProductSheet(p, reload);
+      if ($('#aput')) $('#aput').onclick = async () => { try { await api(`/api/admin/product/${encodeURIComponent(p.id)}/remove`, { method: 'POST', body: { undo: true } }); toast('Put back in the app'); reload(); } catch (e) { toast(e.message); } };
+    }
     $('#watch').onclick = () => onHeart(p.id).catch((e) => toast(e.message));
     $('#share').onclick = async () => (await soc()).shareSheet(p).catch((e) => toast(e.message));
     $('#preport').onclick = () => priceReportSheet(p, () => { if (here()) { pagesChanged(); lowestSeen.clear(); views.product(q, id); } });
@@ -1411,6 +1421,7 @@ function itemRow(i, sel) {
 /** One line under each My List item: when its price was last confirmed on the store's own website. */
 function checkLine(o) {
   const at = o.verifiedAt, st = o.verifyStatus;
+  if (o.removed) return '<div class="vline warn">No longer sold · removed from Fair Whack</div>';
   if (st === 'gone') return '<div class="vline warn">Taken off the store\'s website</div>';
   if (st === 'unverifiable') return '<div class="vline">Google Shopping price · unconfirmed</div>';
   if ((st === 'ok' || st === 'changed') && at && Date.now() - Date.parse(at) < 36 * 3600000) {
@@ -1935,6 +1946,20 @@ views.adminchat = async () => (await soc()).adminReportsPage();
 // Admin → Price reports (4 Dec): what the live check couldn't settle. Set the right price, check the shop again, or dismiss.
 const PR_LABEL = Object.fromEntries(PR_REASONS);
 const PR_CHECK = { changed: 'fixed by live check', ok: 'shop page shows our price', gone: 'no longer on the website', failed: "couldn't read the shop page", unverifiable: 'no shop page we can read', skipped: 'checked minutes before' };
+/** Admin: confirm, then remove a product that is no longer sold. */
+function removeProductSheet(p, done) {
+  sheet(`<h3>Remove this product?</h3>
+    <div class="pr-prod">${thumb(p)}<div><span class="ret ${p.retailer}">${esc(RET[p.retailer] || p.retailer)}</span><div class="small"><b>${esc(p.name)}</b>${p.size ? ` · ${esc(p.size)}` : ''}</div></div></div>
+    <p class="small">It disappears from search, Browse, Home, deals and price comparisons for everyone, and data runs won't bring it back. Anyone who has it on My List sees it as no longer sold. You can put it back from Admin → Price reports.</p>
+    <div class="row" style="gap:8px"><button class="btn light" id="rmno" style="flex:1">Cancel</button><button class="btn danger-solid" id="rmyes" style="flex:1">Remove</button></div>`, (sh, close) => {
+    $('#rmno', sh).onclick = close;
+    $('#rmyes', sh).onclick = async (e) => {
+      e.target.disabled = true;
+      try { await api(`/api/admin/product/${encodeURIComponent(p.id)}/remove`, { method: 'POST', body: {} }); close(); pagesChanged(); lowestSeen.clear(); toast('Product removed'); done?.(); }
+      catch (err) { e.target.disabled = false; toast(err.message); }
+    };
+  });
+}
 views.adminprices = async () => {
   if (!state.me?.isAdmin) { app.innerHTML = '<div class="empty">Admins only.</div>'; return; }
   const here = stillHere();
@@ -1952,15 +1977,26 @@ views.adminprices = async () => {
       ${r.note ? `<p class="small" style="margin:0 0 8px">“${esc(r.note)}”</p>` : ''}
       ${r.status === 'open' ? `<div class="pr-fix">${p?.url ? `<a class="btn small light" href="${esc(p.url)}" target="_blank" rel="noopener">Shop page ↗</a>` : ''}
         <input data-price inputmode="decimal" placeholder="Price" aria-label="Right price" value="${r.site ? (r.site / 100).toFixed(2) : ''}"><input data-was inputmode="decimal" placeholder="Was price" aria-label="Was price">
-        <button class="btn small" data-act="fix">Set price</button><button class="btn small light" data-act="recheck">Check again</button><button class="btn small ghost" data-act="dismiss">Price was right</button></div>`
-        : `<div class="small muted">${r.status === 'fixed' ? `✓ Fixed ${r.resolution === 'manual' ? 'by hand' : 'by live check'}` : 'Dismissed — price was right'} ${ago(r.resolvedAt)}</div>`}
+        <button class="btn small" data-act="fix">Set price</button><button class="btn small light" data-act="recheck">Check again</button><button class="btn small ghost" data-act="dismiss">Price was right</button>${p && !p.removed ? '<button class="btn small danger" data-remove>Remove product</button>' : ''}</div>`
+        : `<div class="row small muted" style="gap:8px"><span style="flex:1">${r.resolution === 'removed' ? '🗑 Product removed' : r.status === 'fixed' ? `✓ Fixed ${r.resolution === 'manual' ? 'by hand' : 'by live check'}${r.check === 'gone' ? ' — no longer on the website' : ''}` : 'Dismissed — price was right'} ${ago(r.resolvedAt)}</span>${p && !p.removed ? '<button class="btn small danger" data-remove>Remove product</button>' : ''}</div>`}
     </div>`;
   };
   app.innerHTML = `<a class="back" href="#/admin">‹ Admin</a><h1>Price reports</h1>
     <p class="small muted">Testers said these prices don't match the shop's website. Each was live-checked when reported; these are the ones the check couldn't settle. A price you set stays until the next data run or live check reads the shop again.</p>
     <h2>To check <span class="small muted">${d.open.length}</span></h2>
     <div class="stack">${d.open.map(card).join('') || '<div class="empty">Nothing to check. 🎉</div>'}</div>
-    ${d.recent.length ? `<h2>Done (last 14 days)</h2><div class="stack">${d.recent.map(card).join('')}</div>` : ''}`;
+    ${d.recent.length ? `<h2>Done (last 14 days)</h2><div class="stack">${d.recent.map(card).join('')}</div>` : ''}
+    ${d.removed?.length ? `<h2>Removed products <span class="small muted">${d.removed.length}</span></h2><p class="small muted" style="margin-top:-6px">Hidden everywhere in the app; data runs don't bring them back.</p>
+      <div class="card list-rows">${d.removed.map((p) => `<div class="row" style="gap:10px;padding:8px 0"><span style="flex:1;min-width:0"><span class="ret ${p.retailer}">${esc(RET[p.retailer] || p.retailer)}</span> <span class="small"><b>${esc(p.name)}</b></span><span class="small muted"> · removed ${ago(p.removedAt)}</span></span><button class="btn small light" data-putback="${esc(p.id)}">Put back</button></div>`).join('')}</div>` : ''}`;
+  app.querySelectorAll('[data-remove]').forEach((b) => (b.onclick = () => {
+    const r = [...d.open, ...d.recent].find((x) => String(x.id) === b.closest('[data-r]').dataset.r);
+    removeProductSheet(r.product, () => views.adminprices());
+  }));
+  app.querySelectorAll('[data-putback]').forEach((b) => (b.onclick = async () => {
+    b.disabled = true;
+    try { await api(`/api/admin/product/${encodeURIComponent(b.dataset.putback)}/remove`, { method: 'POST', body: { undo: true } }); pagesChanged(); toast('Put back in the app'); views.adminprices(); }
+    catch (e) { b.disabled = false; toast(e.message); }
+  }));
   app.querySelectorAll('[data-act]').forEach((b) => (b.onclick = async () => {
     const box = b.closest('[data-r]');
     const body = { action: b.dataset.act };

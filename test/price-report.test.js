@@ -85,3 +85,44 @@ test('a shop page that cannot be read leaves the report for an admin; dismiss cl
   assert.equal((await admin(`/api/admin/price-reports/${id}`, { action: 'dismiss' })).ok, true);
   assert.equal((await admin('/api/admin/price-reports')).open.length, 0);
 });
+
+test('admin removes a product that is no longer sold: gone from search and lists show it as removed; put back restores it', async () => {
+  const { env, person } = setup();
+  const ann = await person('Ann');
+  await ann('/api/my-list/items', { product_id: 'coles:2' });
+  shopStatus = 500;
+  await ann('/api/product/coles:2/price-report', { reason: 'gone' });
+  const admin = await person('Boss', 'admin');
+  assert.equal((await ann('/api/admin/product/coles:2/remove', {})).status, 403, 'admins only');
+  assert.equal((await admin('/api/admin/product/coles:2/remove', {})).removed, true);
+  const rep = await admin('/api/admin/price-reports');
+  assert.equal(rep.open.length, 0, 'its open reports are closed');
+  assert.equal(rep.recent[0].resolution, 'removed');
+  assert.deepEqual(rep.removed.map((p) => p.id), ['coles:2']);
+  const prod = await ann('/api/product/coles:2');
+  assert.equal(prod.product.removed, true);
+  assert.equal(prod.offers.length, 0, 'not offered anywhere');
+  const lists = await ann('/api/lists');
+  const it = lists.lists[0].items.find((i) => i.product.id === 'coles:2');
+  assert.equal(it.product.removed, true, 'still on My List, shown as no longer sold');
+  // A data run (upsert) must not bring it back.
+  env.DB.raw.prepare("UPDATE retailer_product SET cur_price_cents = 310 WHERE id = 'coles:2'").run();
+  assert.ok(env.DB.raw.prepare("SELECT removed_at FROM retailer_product WHERE id = 'coles:2'").get().removed_at);
+  await admin('/api/admin/product/coles:2/remove', { undo: true });
+  assert.equal((await ann('/api/product/coles:2')).product.removed, false);
+  assert.equal((await admin('/api/admin/price-reports')).removed.length, 0);
+});
+
+test('a removed product leaves the store page and cannot be added to a list or shared', async () => {
+  const { env, person } = setup();
+  const ann = await person('Ann');
+  const admin = await person('Boss', 'admin');
+  const ids = async () => (await ann('/api/browse?retailer=coles')).items.map((p) => p.id);
+  assert.ok((await ids()).includes('coles:2'));
+  await admin('/api/admin/product/coles:2/remove', {});
+  assert.ok(!(await ids()).includes('coles:2'), 'gone from the store page');
+  assert.equal((await ann('/api/my-list/items', { product_id: 'coles:2' })).status, 400);
+  assert.equal((await ann('/api/shares', { product_id: 'coles:2', to: ['x'] })).status, 400);
+  assert.equal((await ann('/api/my-list/items', { product_id: 'coles:1' })).ok, true, 'other products still fine');
+  void env;
+});
