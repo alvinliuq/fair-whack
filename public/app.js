@@ -1106,6 +1106,7 @@ views.product = async (q, id) => {
         ${secondFact(p)}
       </div>
       <p class="small ${p.trusted === false ? 'unsure-line' : 'muted'}" id="pchk">${p.verifyStatus === 'gone' ? `<b>No longer on ${RET[p.retailer]}'s website.</b>` : p.trusted === false ? `Not confirmed with ${RET[p.retailer]} since ${ago(p.checkedAt)} — this price may be out of date. Checking now…` : `✓ Checked ${ago(p.checkedAt)}.`} ${p.anomaly ? '<b>Unusual price change, being checked.</b>' : ''}</p>
+      <button type="button" class="pr-link" id="preport"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 21V4h9l1 2h5v10h-7l-1-2H7v7z"/></svg>Price not right? Report it</button>
       <div class="pactions"><button type="button" class="btn pa-main ${on ? 'on' : ''}" id="watch" data-pid="${esc(p.id)}" aria-pressed="${on}">${watchInner(on)}</button><button type="button" class="pa-share" id="share" aria-label="Share this deal">${SVG_SHARE}<span>Share</span></button></div>
       ${whereToBuy(p, d.offers)}
       <h2>Price history</h2>${priceHistory(d)}
@@ -1116,6 +1117,7 @@ views.product = async (q, id) => {
     if (state.me?.isAdmin) adminCategory(p, $('#admincat'));
     $('#watch').onclick = () => onHeart(p.id).catch((e) => toast(e.message));
     $('#share').onclick = async () => (await soc()).shareSheet(p).catch((e) => toast(e.message));
+    $('#preport').onclick = () => priceReportSheet(p, () => { if (here()) { pagesChanged(); lowestSeen.clear(); views.product(q, id); } });
     markLowest();
     productWeb(p, $('#pweb'));
     const ids = [p.id, ...d.offers.map((o) => o.id).filter((x) => x !== p.id)].slice(0, 4);
@@ -1131,6 +1133,51 @@ views.product = async (q, id) => {
     }).catch(() => {});
   } catch (e) { if (here()) fail(e); }
 };
+// "Price not right?" (4 Dec): the tester saw another price on the shop's own website. We check the shop's page
+// straight away; a changed price is fixed for everyone, anything else goes to Admin → Price reports.
+const PR_REASONS = [['price', 'Different price on the website'], ['special_ended', 'The special has ended'], ['special_missing', 'On special on the website, not here'], ['gone', 'Sold out or no longer sold'], ['other', 'Something else']];
+function priceReportSheet(p, onFixed) {
+  const store = RET[p.retailer] || p.retailer;
+  sheet(`<h3>Report a wrong price</h3>
+    <div class="pr-prod">${thumb(p)}<div><span class="ret ${p.retailer}">${esc(store)}</span><div class="small"><b>${esc(p.name)}</b>${p.size ? ` · ${esc(p.size)}` : ''}</div>
+      <div class="small muted">Fair Whack shows <b class="num">${money(p.effective)}</b>${p.was ? ` <s class="num">${money(p.was)}</s>` : ''}</div></div></div>
+    ${p.url && /^https?:/.test(p.url) ? `<a class="btn light block pr-site" href="${esc(p.url)}" target="_blank" rel="noopener">Check on ${esc(store)}'s website ↗</a>` : ''}
+    <form id="prf" class="stack">
+      <div class="field"><label>What's wrong?</label><div class="chips wrap pr-reasons">${PR_REASONS.map(([k, t]) => `<label class="chip pick"><input type="radio" name="reason" value="${k}">${t}</label>`).join('')}</div></div>
+      <div class="field" id="prsite"><label for="prprice">Price on ${esc(store)}'s website <span class="muted">(optional)</span></label><input id="prprice" name="sitePrice" inputmode="decimal" placeholder="e.g. 4.50" autocomplete="off"></div>
+      <div class="field"><label for="prnote">Anything else? <span class="muted">(optional)</span></label><textarea id="prnote" name="note" rows="2" maxlength="300" placeholder="e.g. it's a member price, or a different size"></textarea></div>
+      <div class="row" style="gap:8px"><button type="button" class="btn light" id="prcancel" style="flex:1">Cancel</button><button class="btn" id="prsend" style="flex:1" disabled>Send report</button></div>
+    </form>`, (sh, close) => {
+    const f = $('#prf', sh), send = $('#prsend', sh);
+    f.addEventListener('change', () => {
+      const r = f.reason.value;
+      send.disabled = !r;
+      $('#prsite', sh).hidden = r === 'gone';
+    });
+    $('#prcancel', sh).onclick = close;
+    f.onsubmit = async (e) => {
+      e.preventDefault();
+      if (!f.reason.value) return;
+      send.disabled = true; send.textContent = `Checking ${store}…`;
+      try {
+        const r = await api(`/api/product/${encodeURIComponent(p.id)}/price-report`, { method: 'POST', body: { reason: f.reason.value, sitePrice: f.reason.value === 'gone' ? null : f.sitePrice.value, note: f.note.value } });
+        const np = r.product || p;
+        const msg = r.outcome === 'fixed'
+          ? `<b>Thanks — you were right.</b> ${esc(store)}'s website now shows <b class="num">${money(np.effective)}</b>${np.was ? ` (was <span class="num">${money(np.was)}</span>)` : ''}. We've fixed the price for everyone.`
+          : r.outcome === 'gone'
+            ? `<b>Thanks — you were right.</b> This product is no longer on ${esc(store)}'s website. We've marked it for everyone.`
+            : r.outcome === 'confirmed'
+              ? `<b>Thanks, we've got it.</b> We just checked ${esc(store)}'s website and it shows <b class="num">${money(np.effective)}</b>. Member, in-store or other-state prices can differ, so a person will look at your report.`
+              : `<b>Thanks, we've got it.</b> We couldn't read ${esc(store)}'s website just now, so a person will check the price.`;
+        const fixed = r.outcome === 'fixed' || r.outcome === 'gone';
+        sh.querySelector('.panel').innerHTML = `<h3>${fixed ? '✓ Price fixed' : '✓ Report sent'}</h3><p class="pr-done">${msg}</p><button class="btn block" id="prok">Done</button>`;
+        sh.querySelector('#prok').onclick = close;
+        if (fixed) onFixed?.(); // the page behind the sheet shows the corrected price
+      } catch (err) { send.disabled = false; send.textContent = 'Send report'; toast(err.message); }
+    };
+  });
+}
+
 /** Admins only: the product's category (decides its Top 20 group and My List category), with a hand fix that pipeline runs keep. */
 async function adminCategory(p, el) {
   let d;
@@ -1885,6 +1932,49 @@ async function cv() {
 views.chats = async () => (await cv()).chatsPage();
 views.privacy = async () => (await cv()).privacyPage();
 views.adminchat = async () => (await soc()).adminReportsPage();
+// Admin → Price reports (4 Dec): what the live check couldn't settle. Set the right price, check the shop again, or dismiss.
+const PR_LABEL = Object.fromEntries(PR_REASONS);
+const PR_CHECK = { changed: 'fixed by live check', ok: 'shop page shows our price', gone: 'no longer on the website', failed: "couldn't read the shop page", unverifiable: 'no shop page we can read', skipped: 'checked minutes before' };
+views.adminprices = async () => {
+  if (!state.me?.isAdmin) { app.innerHTML = '<div class="empty">Admins only.</div>'; return; }
+  const here = stillHere();
+  loading(2);
+  let d;
+  try { d = await api('/api/admin/price-reports'); } catch (e) { if (here()) fail(e); return; }
+  if (!here()) return;
+  const card = (r) => {
+    const p = r.product;
+    const store = p ? RET[p.retailer] || p.retailer : '';
+    return `<div class="card admin-pr" data-r="${r.id}">
+      <div class="pr-head">${p ? thumb(p) : ''}<div style="flex:1;min-width:0">${p ? `<span class="ret ${p.retailer}">${esc(store)}</span> <a class="small" href="#/p/${encodeURIComponent(p.id)}"><b>${esc(p.name)}</b></a>${p.size ? `<span class="small muted"> · ${esc(p.size)}</span>` : ''}` : `<span class="small muted">${esc(r.productId)} (removed)</span>`}
+        <div class="small muted">${esc(r.reporter)} · ${ago(r.createdAt)} · <b>${esc(PR_LABEL[r.reason] || r.reason)}</b></div></div></div>
+      <div class="pr-nums"><span>App showed <b class="num">${money(r.app)}</b>${r.appWas ? ` <s class="num muted">${money(r.appWas)}</s>` : ''}</span>${r.site ? `<span>Tester saw <b class="num">${money(r.site)}</b></span>` : ''}<span>Live check: <b>${esc(PR_CHECK[r.check] || r.check || '—')}</b>${r.checkPrice && ['ok', 'changed'].includes(r.check) ? ` <span class="num">${money(r.checkPrice)}</span>` : ''}</span>${p ? `<span>Now <b class="num">${money(p.effective)}</b>${p.was ? ` <s class="num muted">${money(p.was)}</s>` : ''}</span>` : ''}</div>
+      ${r.note ? `<p class="small" style="margin:0 0 8px">“${esc(r.note)}”</p>` : ''}
+      ${r.status === 'open' ? `<div class="pr-fix">${p?.url ? `<a class="btn small light" href="${esc(p.url)}" target="_blank" rel="noopener">Shop page ↗</a>` : ''}
+        <input data-price inputmode="decimal" placeholder="Price" aria-label="Right price" value="${r.site ? (r.site / 100).toFixed(2) : ''}"><input data-was inputmode="decimal" placeholder="Was price" aria-label="Was price">
+        <button class="btn small" data-act="fix">Set price</button><button class="btn small light" data-act="recheck">Check again</button><button class="btn small ghost" data-act="dismiss">Price was right</button></div>`
+        : `<div class="small muted">${r.status === 'fixed' ? `✓ Fixed ${r.resolution === 'manual' ? 'by hand' : 'by live check'}` : 'Dismissed — price was right'} ${ago(r.resolvedAt)}</div>`}
+    </div>`;
+  };
+  app.innerHTML = `<a class="back" href="#/admin">‹ Admin</a><h1>Price reports</h1>
+    <p class="small muted">Testers said these prices don't match the shop's website. Each was live-checked when reported; these are the ones the check couldn't settle. A price you set stays until the next data run or live check reads the shop again.</p>
+    <h2>To check <span class="small muted">${d.open.length}</span></h2>
+    <div class="stack">${d.open.map(card).join('') || '<div class="empty">Nothing to check. 🎉</div>'}</div>
+    ${d.recent.length ? `<h2>Done (last 14 days)</h2><div class="stack">${d.recent.map(card).join('')}</div>` : ''}`;
+  app.querySelectorAll('[data-act]').forEach((b) => (b.onclick = async () => {
+    const box = b.closest('[data-r]');
+    const body = { action: b.dataset.act };
+    if (body.action === 'fix') { body.price = $('[data-price]', box).value; body.was = $('[data-was]', box).value; }
+    b.disabled = true;
+    try {
+      const r = await api(`/api/admin/price-reports/${box.dataset.r}`, { method: 'POST', body });
+      if (body.action === 'recheck') toast(r.check === 'changed' ? `Fixed: shop now shows ${money(r.price)}` : r.check === 'gone' ? 'No longer on the website — marked' : r.check === 'ok' ? `Shop page still shows ${money(r.price)}` : "Couldn't read the shop page");
+      else toast(body.action === 'fix' ? 'Price set' : 'Dismissed');
+      pagesChanged(); lowestSeen.clear();
+      views.adminprices();
+    } catch (e) { b.disabled = false; toast(e.message); }
+  }));
+};
 views.settings = () => {
   app.innerHTML = `<h1>Settings</h1><div class="card menu">
     <a href="#/alerts"><span class="ic">🔔</span><span>Alerts<span class="sub">Turn special alerts on or off for this device</span></span></a>
@@ -1954,6 +2044,7 @@ views.admin = async () => {
         ${o.users.map((u) => `<tr><td>${esc(u.name)}${u.is_admin ? ' <span class="small muted">admin</span>' : ''}${u.is_design ? ' <span class="small muted">design review</span>' : ''}</td><td>${ago(u.last_active_at) || '—'}</td><td>${AGE_LABEL[u.age_range] || '—'}</td><td>${GENDER_LABEL[u.gender] || '—'}</td><td>${HOUSE_LABEL[u.household_size] || '—'}</td><td class="num">${u.items}</td><td class="num">${u.searches ?? 0}</td><td>${u.devices ? '🔔' : '—'}</td><td>${u.id === o.me ? '<span class="small muted">you</span>' : `<button class="btn small ghost" data-u="${esc(u.id)}">Manage</button>`}</td></tr>`).join('')}</table></div>
       ${o.removed.length ? `<div class="card small stack" style="margin-top:10px"><div><b>Removed</b> <span class="muted">These names cannot sign in.</span></div>
         ${o.removed.map((r) => `<div class="row"><span style="flex:1">${esc(r.name)} <span class="muted">removed ${ago(r.removed_at)}</span></span><button class="btn small ghost" data-back="${esc(r.id)}">Allow back</button></div>`).join('')}</div>` : ''}
+      <a class="card row" href="#/adminprices" style="text-decoration:none;margin-top:10px"><span>🏷️ <b>Price reports${o.pending.prices ? ` · ${o.pending.prices} to check` : ''}</b> <span class="small muted">Prices testers said don't match the shop's website</span></span><span class="spacer"></span>›</a>
       <h2>Possible matches</h2>
       <a class="card row" href="#/adminmatches" style="text-decoration:none"><span>🔗 <b>${o.pending.matches} pairs to decide</b> <span class="small muted">${o.pending.reported ? `${o.pending.reported} reported by testers · ` : ''}decide many at once, with photos and suggestions</span></span><span class="spacer"></span>›</a>
       <h2>Data runs</h2><div class="card" style="overflow-x:auto"><table class="t"><tr><th>When</th><th>Job</th><th>Status</th><th>Items</th><th>$</th><th>Note</th></tr>

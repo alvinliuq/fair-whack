@@ -1353,6 +1353,140 @@ route('POST', '/api/my-list/verify', async ({ env, user, request }) => {
   if (out.some((x) => x.status === 'changed' || x.status === 'gone')) await clearCache(env);
   return json({ checked: out, due: rows.length - out.length, at });
 });
+// ---------- "Price not right?" reports (4 Dec) ----------
+// A tester saw another price on the retailer's website. The product is live-checked straight away (even if it was
+// checked in the last hour, but not more than once every 5 minutes): a changed price is fixed for everyone at once;
+// anything the check can't settle waits in Admin → Price reports, where an admin sets the price or dismisses it.
+const PRICE_REPORT = { recheckMs: 5 * 60000, perUserDay: 30, reasons: ['price', 'special_ended', 'special_missing', 'gone', 'other'] };
+const reportCents = (v) => {
+  if (v == null || v === '') return null;
+  const n = Number(String(v).replace(/[^0-9.]/g, ''));
+  return Number.isFinite(n) && n > 0 && n < 100000 ? Math.round(n * 100) : null;
+};
+
+/** Live-check one product for a report: { status, price } and the product row afterwards. */
+async function reportCheck(env, p) {
+  if (p.verified_at && Date.now() - Date.parse(p.verified_at) < PRICE_REPORT.recheckMs) {
+    // Checked minutes ago (e.g. a second report): reuse that result. A price just read or corrected is current.
+    const st = p.verify_status === 'gone' ? 'gone' : ['ok', 'changed'].includes(p.verify_status) ? 'ok' : (p.verify_status || 'skipped');
+    return { status: st, price: p.cur_price_cents };
+  }
+  const at = nowIso();
+  const r = await checkProduct(env, p, { allowZyte: await zyteAllowed(env) }).catch(() => ({ status: 'failed', costUsd: 0 }));
+  const v = verifyStatements(env, p, r, nowIso());
+  await env.DB.batch(v.stmts);
+  if (r.costUsd > 0) {
+    await env.DB.prepare(`INSERT INTO pipeline_runs (mode, retailer, started_at, finished_at, status, items, cost_usd, message, provider)
+        VALUES ('verify', NULL, ?, ?, 'ok', 1, ?, 'live check for a price report', 'zyte')`).bind(at, nowIso(), Math.round(r.costUsd * 10000) / 10000).run().catch(() => {});
+  }
+  if (v.status === 'changed' || v.status === 'gone') await clearCache(env);
+  return { status: v.status, price: v.price ?? null };
+}
+
+route('POST', '/api/product/:id/price-report', async ({ env, user, params, request }) => {
+  const p = await env.DB.prepare(`SELECT ${COLS} FROM retailer_product WHERE id = ?`).bind(params.id).first();
+  if (!p) throw new HttpError(404, 'Product not found');
+  const b = await body(request).catch(() => ({}));
+  const reason = PRICE_REPORT.reasons.includes(b.reason) ? b.reason : null;
+  if (!reason) throw new HttpError(400, 'Please choose what is wrong');
+  const site = reportCents(b.sitePrice);
+  if (b.sitePrice != null && String(b.sitePrice).trim() !== '' && site == null) throw new HttpError(400, 'Please type the price like 4.50');
+  const note = String(b.note || '').trim().slice(0, 300) || null;
+  const day = new Date(Date.now() - 86400000).toISOString();
+  const n = await env.DB.prepare('SELECT COUNT(*) AS n FROM price_reports WHERE user_id = ? AND created_at >= ?').bind(user.id, day).first();
+  if (n.n >= PRICE_REPORT.perUserDay) throw new HttpError(429, 'Thanks — that is a lot of reports today. Please try again tomorrow.');
+
+  const shown = pub(p);
+  const check = await reportCheck(env, p);
+  // The check fixed it (or found the product gone): the report is closed at once.
+  const autoFixed = check.status === 'changed' || check.status === 'gone';
+  const status = autoFixed ? 'fixed' : 'open';
+  const at = nowIso();
+  // One open report per person per product: a second one replaces the first.
+  const mine = await env.DB.prepare("SELECT id FROM price_reports WHERE user_id = ? AND product_id = ? AND status = 'open'").bind(user.id, p.id).first();
+  if (mine) {
+    await env.DB.prepare(`UPDATE price_reports SET reason = ?, site_cents = ?, note = ?, app_cents = ?, app_was_cents = ?, check_status = ?, check_cents = ?,
+        status = ?, resolution = ?, created_at = ?, resolved_at = ? WHERE id = ?`)
+      .bind(reason, site, note, shown.effective, shown.was, check.status, check.price, status, autoFixed ? 'live' : null, at, autoFixed ? at : null, mine.id).run();
+  } else {
+    await env.DB.prepare(`INSERT INTO price_reports (product_id, user_id, reason, site_cents, note, app_cents, app_was_cents, check_status, check_cents, status, resolution, created_at, resolved_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .bind(p.id, user.id, reason, site, note, shown.effective, shown.was, check.status, check.price, status, autoFixed ? 'live' : null, at, autoFixed ? at : null).run();
+  }
+  // A fix from the live check also closes other people's open reports on this product.
+  if (autoFixed) await env.DB.prepare("UPDATE price_reports SET status = 'fixed', resolution = 'live', resolved_at = ? WHERE product_id = ? AND status = 'open'").bind(at, p.id).run();
+  const after = await env.DB.prepare(`SELECT ${COLS} FROM retailer_product WHERE id = ?`).bind(p.id).first();
+  const outcome = check.status === 'changed' ? 'fixed' : check.status === 'gone' ? 'gone' : check.status === 'ok' ? 'confirmed' : 'queued';
+  return json({ ok: true, outcome, product: pub(after) });
+});
+
+/** Set a product's price by hand (admin, from a price report). Kept until the next pipeline run or live check reads the shop again. */
+function manualPriceStatements(env, p, cents, wasCents, at) {
+  const was = wasCents && wasCents > cents * 1.01 ? wasCents : null;
+  const special = was != null;
+  const half = special && cents * 2 <= was + 2;
+  const promoType = special ? (half ? 'half_price' : 'other') : null;
+  const promoText = special ? (half ? '1/2 PRICE' : `Save $${((was - cents) / 100).toFixed(2)}`) : null;
+  const unit = unitPriceCents(cents, p.size_value, p.size_unit);
+  return [
+    env.DB.prepare(`UPDATE retailer_product SET cur_price_cents = ?, cur_was_cents = ?, cur_is_special = ?, cur_promo_type = ?, cur_promo_text = ?,
+        cur_multibuy_qty = NULL, cur_multibuy_cents = NULL, cur_unit_cents = ?, cur_retailer_unit_text = NULL, cur_source = 'manual', cur_captured_at = ?,
+        cur_in_stock = 1, special_since = CASE WHEN ? = 1 THEN COALESCE(special_since, ?) ELSE NULL END,
+        price_flag = NULL, verified_at = ?, verify_status = 'changed' WHERE id = ?`)
+      .bind(cents, was, special ? 1 : 0, promoType, promoText, unit, at, special ? 1 : 0, at, at, p.id),
+    env.DB.prepare(`INSERT INTO price_snapshot (product_id, price_cents, was_cents, unit_cents, unit_basis, is_special, promo_type, promo_text, in_stock, price_context, source, captured_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, 'manual', ?)`)
+      .bind(p.id, cents, was, unit, p.cur_unit_basis, special ? 1 : 0, promoType, promoText, p.retailer === 'costco' ? 'warehouse' : 'national', at),
+  ];
+}
+
+route('GET', '/api/admin/price-reports', async ({ env }) => {
+  const rows = (await env.DB.prepare(`SELECT r.*, u.name AS reporter FROM price_reports r LEFT JOIN users u ON u.id = r.user_id
+      WHERE r.status = 'open' OR r.created_at >= ? ORDER BY r.status = 'open' DESC, r.created_at DESC LIMIT 200`)
+    .bind(new Date(Date.now() - 14 * 86400000).toISOString()).all()).results;
+  const ids = [...new Set(rows.map((r) => r.product_id))];
+  const prods = new Map();
+  for (let i = 0; i < ids.length; i += 80) {
+    const chunk = ids.slice(i, i + 80);
+    for (const p of (await env.DB.prepare(`SELECT ${COLS} FROM retailer_product WHERE id IN (${chunk.map(() => '?').join(',')})`).bind(...chunk).all()).results) prods.set(p.id, pub(p));
+  }
+  const out = rows.map((r) => ({ id: r.id, productId: r.product_id, product: prods.get(r.product_id) || null, reporter: r.reporter || '(removed)', reason: r.reason,
+    site: r.site_cents, note: r.note, app: r.app_cents, appWas: r.app_was_cents, check: r.check_status, checkPrice: r.check_cents,
+    status: r.status, resolution: r.resolution, createdAt: r.created_at, resolvedAt: r.resolved_at }));
+  return json({ open: out.filter((r) => r.status === 'open'), recent: out.filter((r) => r.status !== 'open').slice(0, 40) });
+}, { admin: true });
+
+/** action = fix (price, was?): set the price by hand · recheck: live-check again · dismiss: the price was right. */
+route('POST', '/api/admin/price-reports/:id', async ({ env, user, params, request }) => {
+  const rep = await env.DB.prepare('SELECT * FROM price_reports WHERE id = ?').bind(Number(params.id)).first();
+  if (!rep) throw new HttpError(404, 'Report not found');
+  const b = await body(request).catch(() => ({}));
+  const p = await env.DB.prepare(`SELECT ${COLS} FROM retailer_product WHERE id = ?`).bind(rep.product_id).first();
+  const at = nowIso();
+  const close = (resolution, st = 'fixed') => env.DB.prepare("UPDATE price_reports SET status = ?, resolution = ?, resolved_at = ?, resolved_by = ? WHERE product_id = ? AND status = 'open'")
+    .bind(st, resolution, at, user.id, rep.product_id);
+  if (b.action === 'dismiss') {
+    await env.DB.prepare("UPDATE price_reports SET status = 'dismissed', resolution = 'dismissed', resolved_at = ?, resolved_by = ? WHERE id = ?").bind(at, user.id, rep.id).run();
+    return json({ ok: true });
+  }
+  if (!p) throw new HttpError(404, 'Product not found');
+  if (b.action === 'fix') {
+    const cents = reportCents(b.price);
+    if (cents == null) throw new HttpError(400, 'Type the right price, like 4.50');
+    const was = reportCents(b.was);
+    await env.DB.batch([...manualPriceStatements(env, p, cents, was, at), close('manual')]);
+    await clearCache(env);
+    return json({ ok: true, product: pub(await env.DB.prepare(`SELECT ${COLS} FROM retailer_product WHERE id = ?`).bind(p.id).first()) });
+  }
+  if (b.action === 'recheck') {
+    const c = await reportCheck(env, { ...p, verified_at: null });
+    await env.DB.prepare('UPDATE price_reports SET check_status = ?, check_cents = ? WHERE id = ?').bind(c.status, c.price, rep.id).run();
+    if (c.status === 'changed' || c.status === 'gone') await close('recheck').run();
+    return json({ ok: true, check: c.status, price: c.price });
+  }
+  throw new HttpError(400, 'Unknown action');
+}, { admin: true });
+
 // Older app versions still send the list id; it is always the person's one list now.
 route('POST', '/api/lists/:id/items', async ({ env, user, request, params }) => {
   await ownList(env, user, params.id);
@@ -1843,6 +1977,7 @@ route('GET', '/api/admin/overview', async ({ env, user }) => {
       MAX(cur_captured_at) AS updated
       FROM retailer_product GROUP BY retailer`).bind(new Date(Date.now() - 28 * 86400000).toISOString(), freshCut()).all()).results;
   const pending = await env.DB.prepare("SELECT (SELECT COUNT(*) FROM user_reports WHERE status='pending') AS reports, (SELECT COUNT(*) FROM match_candidate WHERE status IN ('pending','reported')) AS matches, (SELECT COUNT(*) FROM match_candidate WHERE status='reported') AS reported").first();
+  pending.prices = (await env.DB.prepare("SELECT COUNT(*) AS n FROM price_reports WHERE status = 'open'").first().catch(() => ({ n: 0 })))?.n || 0;
   const users = (await env.DB.prepare(`SELECT u.id, u.name, u.is_admin, u.is_design, u.created_at, u.last_active_at, u.age_range, u.gender, u.household_size, u.fav_categories,
       (SELECT COUNT(*) FROM list_items li JOIN lists l ON l.id = li.list_id WHERE l.user_id = u.id) AS items,
       (SELECT COUNT(*) FROM search_log q WHERE q.user_id = u.id) AS searches,
