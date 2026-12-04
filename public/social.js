@@ -1096,11 +1096,16 @@ export async function pickFromList(friend, onSend) {
   const order = [...cats, ...new Set(items.map((it) => it.category || 'Other').filter((c) => !cats.includes(c)))];
   const groups = order.map((c) => [c, items.filter((it) => (it.category || 'Other') === c)]).filter(([, l]) => l.length);
   const folded = shareFolded();
-  const row = (it) => `<button type="button" class="pk-row" role="checkbox" aria-checked="false" data-pid="${esc(it.best.id)}">${thumb(it.best)}<span class="pk-tx"><b class="pk-nm">${esc(it.product.name)}</b><span class="pk-st"><span class="ret ${it.best.retailer}">${RET[it.best.retailer] || ''}</span></span></span><b class="pk-pr num">${money(it.best.effective)}</b><span class="pk-ck" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span></button>`;
+  // Rows as on My List: store with the ½ PRICE / Special tag; price with the old price and the saving under it.
+  const tag = (b) => (b.special ? (b.promoType === 'half_price' ? '<span class="badge b-half">½ PRICE</span>' : '<span class="badge b-promo">Special</span>') : '');
+  const row = (it) => { const b = it.best; return `<button type="button" class="pk-row" role="checkbox" aria-checked="false" data-pid="${esc(b.id)}">${thumb(it.product.image ? it.product : b)}<span class="pk-tx"><b class="pk-nm">${esc(it.product.name)}</b><span class="pk-st"><span class="ret ${b.retailer}">${RET[b.retailer] || ''}</span>${tag(b)}</span></span><span class="pk-pr"><b class="num">${money(b.effective)}</b>${b.was && b.special ? `<s class="num">${money(b.was)}</s>` : ''}${ctx.SAVE ? ctx.SAVE(b) : ''}</span><span class="pk-ck" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span></button>`; };
+  // Categories as on My List: one white card each — icon tile, name, lime "N on special", item count, chevron.
+  const chev = '<svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   const body = groups.length > 1
-    ? groups.map(([c, l]) => `<section class="cat-sec pk-sec ${folded.has(c) ? 'shut' : ''}" data-cat="${esc(c)}"><button type="button" class="cat-h" aria-expanded="${!folded.has(c)}"><span class="chev" aria-hidden="true">›</span>${esc(c)}<span class="cnt">${l.length}</span><span class="pk-on"></span></button><div class="card pk-multi">${l.map(row).join('')}</div></section>`).join('')
+    ? groups.map(([c, l]) => { const sp = l.filter((it) => it.best.special).length, shut = folded.has(c);
+      return `<section class="cat-sec mcat pk-sec ${shut ? 'shut' : ''}" data-cat="${esc(c)}"><div class="card"><button type="button" class="cat-h" aria-expanded="${!shut}"><span class="cic" aria-hidden="true">${ctx.catIcon ? ctx.catIcon(c) : ''}</span><span class="cn">${esc(c)}<span class="pk-on"></span></span><span class="cpc">${sp ? `<span class="csp">${sp} on special</span>` : ''}</span><span class="cc">${l.length} item${l.length === 1 ? '' : 's'}</span>${chev}</button><div class="pk-multi">${l.map(row).join('')}</div></div></section>`; }).join('')
     : `<div class="card pk-multi">${items.map(row).join('')}</div>`;
-  sheet(`<div class="pk-head"><h3 class="pk-title">Share from My List</h3><div class="pk-bar">${groups.length > 1 ? '<button type="button" class="fold-all pk-fold"></button>' : '<span></span>'}<p class="pk-lim">At most ${SHARE_MAX} products in 1 send</p></div></div>
+  sheet(`<div class="pk-head"><h3 class="pk-title">Share from My List</h3><div class="pk-bar mfold">${groups.length > 1 ? '<button type="button" class="fold-all pk-fold"></button>' : '<span></span>'}<p class="pk-lim">At most ${SHARE_MAX} products in 1 send</p></div></div>
     <div class="pk-scroll">${body}</div>
     <div class="pk-dock"><button type="button" class="btn pk-go" disabled>Choose products to send</button>
       <input id="pk-note" class="pk-note" maxlength="200" placeholder="Add a note (optional)" aria-label="Note, sent after the products"></div>`);
@@ -1123,7 +1128,7 @@ export async function pickFromList(friend, onSend) {
   new MutationObserver((_, o) => { if (sh.hidden || !sh.contains(panel)) { unbind(); o.disconnect(); } }).observe(sh, { attributes: true, childList: true });
   // "Collapse all" / "Expand all", as on My List.
   const foldBtn = $('#sheet .pk-fold');
-  const syncFold = () => { if (!foldBtn) return; const secs = [...scroller.querySelectorAll('.pk-sec')]; foldBtn.textContent = secs.every((x) => x.classList.contains('shut')) ? 'Expand all' : 'Collapse all'; };
+  const syncFold = () => { if (!foldBtn) return; const secs = [...scroller.querySelectorAll('.pk-sec')]; foldBtn.innerHTML = `${ctx.UPDOWN || ''}${secs.every((x) => x.classList.contains('shut')) ? 'Expand all' : 'Collapse all'}`; };
   foldBtn?.addEventListener('click', () => {
     const secs = [...scroller.querySelectorAll('.pk-sec')];
     const shut = !secs.every((x) => x.classList.contains('shut'));
@@ -1145,6 +1150,7 @@ export async function pickFromList(friend, onSend) {
     for (const sec of scroller.querySelectorAll('.pk-sec')) {
       const k = [...sec.querySelectorAll('[data-pid]')].filter((r) => picked.includes(r.dataset.pid)).length;
       sec.querySelector('.pk-on').textContent = k ? `${k} chosen` : '';
+      sec.classList.toggle('has-on', k > 0);
     }
     go.disabled = !n;
     go.textContent = n ? `Send ${n} product${n > 1 ? 's' : ''}` : 'Choose products to send';
