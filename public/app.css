@@ -1806,10 +1806,12 @@ input, textarea, [contenteditable="true"] { -webkit-user-select: text; user-sele
 .pk-sec.mcat .pk-multi { border-top: 1px solid var(--line); }
 .pk-sec.mcat.shut .pk-multi { display: none; }
 .pk-sec.mcat .card.pk-multi, .pk-sec .pk-multi { padding: 0; }
-.pk-sec .cn { display: flex; flex-direction: column; line-height: 1.2; }
 .pk-sec .pk-on { font-size: 11.5px; font-weight: 700; color: var(--grape); }
 .pk-sec .pk-on:empty { display: none; }
-.pk-st { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; }
+.pk-st { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; min-width: 0; white-space: nowrap; }
+.pk-st .ret { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pk-st .ret::before { display: inline-block; margin-right: 5px; vertical-align: 0; }
+.pk-st .badge { flex: none; }
 .pk-st .badge { font-size: 10.5px; padding: 1px 6px; }
 .pk-pr { display: flex; flex-direction: column; align-items: flex-end; gap: 1px; line-height: 1.2; }
 .pk-pr b { font-size: 14.5px; font-weight: 800; }
